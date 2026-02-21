@@ -1,0 +1,11 @@
+_target_: src.data.ecg_datamodule.ECGDataModule
+metadata_csv: ${paths.data_dir}/ECG/data_config.csv
+preprocessed_dir: ${paths.data_dir}/ECG/preprocessed
+target: age # age | sex | cv_risk
+val_size: 0.15
+test_size: 0.15
+batch_size: 16
+num_workers: 4
+pin_memory: False
+random_state: 42
+transform: null

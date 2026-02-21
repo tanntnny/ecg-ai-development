@@ -1,0 +1,28 @@
+_target_: src.models.chronos_2_module.Chronos2LitModule
+
+target: "age"
+
+pipeline:
+  _target_: chronos.Chronos2Pipeline.from_pretrained
+  pretrained_model_name_or_path: "amazon/chronos-2"
+  device_map: "cuda"
+  
+optimizer:
+  _target_: torch.optim.Adam
+  _partial_: true
+  lr: 0.001
+  weight_decay: 0.0
+
+scheduler:
+  _target_: torch.optim.lr_scheduler.ReduceLROnPlateau
+  _partial_: true
+  mode: min
+  factor: 0.1
+  patience: 10
+
+batch_size: ${data.batch_size}
+
+dropout: 0.1
+
+# compile model for faster training with pytorch 2.0
+compile: false

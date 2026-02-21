@@ -1,0 +1,30 @@
+# @package _global_
+
+defaults:
+  - override /data: ecg
+  - override /model: hubert_ecg
+  - override /callbacks: default
+  - override /trainer: gpu
+
+tags: ["ecg", "sex"]
+
+seed: 1234
+
+trainer:
+  min_epochs: 10
+  max_epochs: 50
+
+model:
+  target: "sex"
+
+data:
+  batch_size: 16
+  target: "sex"
+
+callbacks:
+  model_checkpoint:
+    monitor: "val/acc"
+    mode: "max"
+  early_stopping:
+    monitor: "val/acc"
+    mode: "max"
