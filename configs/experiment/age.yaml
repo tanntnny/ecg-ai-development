@@ -3,7 +3,7 @@
 defaults:
   - override /data: ecg
   - override /model: hubert_ecg
-  - override /callbacks: default
+  # - override /callbacks: default
   - override /trainer: gpu
 
 tags: ["ecg", "age"]

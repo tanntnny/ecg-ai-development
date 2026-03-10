@@ -3,7 +3,7 @@
 defaults:
   - override /data: ecg
   - override /model: hubert_ecg
-  - override /callbacks: default
+  # - override /callbacks: default
   - override /trainer: gpu
 
 tags: ["ecg", "sex"]
@@ -23,8 +23,8 @@ data:
 
 callbacks:
   model_checkpoint:
-    monitor: "val/acc"
+    monitor: "val/auroc"
     mode: "max"
   early_stopping:
-    monitor: "val/acc"
+    monitor: "val/auroc"
     mode: "max"

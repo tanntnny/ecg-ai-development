@@ -227,7 +227,7 @@ class Chronos2LitModule(LightningModule):
 
     def on_validation_epoch_end(self) -> None:
         if self.target == "sex":
-            current = self.val_acc.compute()
+            current = self.val_auroc.compute()
         else:
             preds = torch.cat(self.val_preds).numpy()
             targets = torch.cat(self.val_targets).numpy()
