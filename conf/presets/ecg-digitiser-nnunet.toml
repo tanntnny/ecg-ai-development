@@ -1,0 +1,18 @@
+name = "ecg-digitiser-nnunet"
+
+[ecg_digitiser]
+repo_dir = "external/ECG-Digitiser"
+input_image_dir = "data/extracted-ecg-v2/raw/images"
+work_dir = "outputs/ecg-digitiser-nnunet"
+run_input_dir = ""
+run_output_dir = ""
+model_dir = ""
+train_work_dir = "outputs/ecg-digitiser-train"
+max_iters = -1
+image_prefixes = []
+sort_by = "name"
+allow_failures = true
+verbose = true
+show_image = false
+overwrite_run_input = true
+overwrite_run_output = false

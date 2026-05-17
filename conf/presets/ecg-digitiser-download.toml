@@ -1,0 +1,9 @@
+name = "ecg-digitiser-download"
+
+[download_ecg_digitiser_data]
+ptbxl_dir = "data/ptb-xl"
+ptbxl_plus_dir = "data/ptb-xl-plus"
+records_subdir = "records500"
+work_dir = "outputs/ecg-digitiser-data"
+download = true
+overwrite = false

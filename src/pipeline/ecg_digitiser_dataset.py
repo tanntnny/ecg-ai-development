@@ -1,0 +1,450 @@
+from __future__ import annotations
+
+import ast
+import json
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from PIL import Image
+
+
+SUBSTRING_IMAGES = "# Image:"
+SUBSTRING_LABELS = "# Labels:"
+LEAD_LABEL_MAPPING = {
+    "I": 1,
+    "II": 2,
+    "III": 3,
+    "aVR": 4,
+    "aVL": 5,
+    "aVF": 6,
+    "V1": 7,
+    "V2": 8,
+    "V3": 9,
+    "V4": 10,
+    "V5": 11,
+    "V6": 12,
+}
+
+
+def cast_int_float_unknown(value: Any) -> str | int | float:
+    if pd.isna(value):
+        return "Unknown"
+    if isinstance(value, (np.integer, int)):
+        return int(value)
+    if isinstance(value, (np.floating, float)):
+        if float(value).is_integer():
+            return int(value)
+        return float(value)
+    return str(value)
+
+
+def find_records(folder: Path) -> list[str]:
+    records = set()
+    for path in folder.rglob("*.hea"):
+        records.add(str(path.relative_to(folder).with_suffix("")))
+    return sorted(records)
+
+
+def get_signal_files_from_header(header: str) -> list[str]:
+    signal_files: list[str] = []
+    num_channels = None
+    for index, line in enumerate(header.splitlines()):
+        if not line or line.startswith("#"):
+            continue
+        parts = [part.strip() for part in line.split(" ") if part.strip()]
+        if index == 0:
+            if len(parts) < 2:
+                break
+            num_channels = int(parts[1])
+            continue
+        if num_channels is None or index > num_channels:
+            break
+        signal_file = parts[0]
+        if signal_file not in signal_files:
+            signal_files.append(signal_file)
+    return signal_files
+
+
+def _load_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def prepare_ptbxl_records(
+    *,
+    input_folder: Path,
+    ptbxl_database_file: Path,
+    ptbxl_mapping_file: Path,
+    sl_database_file: Path,
+    sl_mapping_file: Path,
+    output_folder: Path,
+) -> dict[str, Any]:
+    df_ptbxl_mapping = pd.read_csv(ptbxl_mapping_file, index_col=0)
+    subclass_to_superclass = {
+        key: row["diagnostic_class"]
+        for key, row in df_ptbxl_mapping.iterrows()
+        if row["diagnostic"] == 1
+    }
+
+    def assign_superclass(subclasses: dict[str, Any]) -> list[str]:
+        superclasses: list[str] = []
+        for subclass in subclasses:
+            if subclass in subclass_to_superclass:
+                superclass = str(subclass_to_superclass[subclass])
+                if superclass not in superclasses:
+                    superclasses.append(superclass)
+        return superclasses
+
+    df_ptbxl_database = pd.read_csv(ptbxl_database_file, index_col="ecg_id")
+    df_ptbxl_database["scp_codes"] = df_ptbxl_database["scp_codes"].apply(ast.literal_eval)
+    df_ptbxl_database["diagnostic_superclass"] = df_ptbxl_database["scp_codes"].apply(assign_superclass)
+
+    df_sl_database = pd.read_csv(sl_database_file, index_col="ecg_id")
+    df_sl_mapping = pd.read_csv(sl_mapping_file, index_col="StatementNumber")
+
+    acute_mi_statements = {821, 822, 823, 827, 829, 902, 903, 904, 963, 964, 965, 966, 967, 968}
+    acute_mi_classes = {
+        str(df_sl_mapping.loc[statement]["Acronym"])
+        for statement in acute_mi_statements
+        if statement in df_sl_mapping.index
+    }
+
+    records = find_records(input_folder)
+    copied_signal_files = 0
+    for record in records:
+        record_path = input_folder / f"{record}.hea"
+        relative_path = Path(record)
+        ecg_id = int(relative_path.name.split("_")[0])
+        row = df_ptbxl_database.loc[ecg_id]
+
+        recording_date_string = str(row["recording_date"])
+        date_string, time_string = recording_date_string.split(" ")
+        yyyy, mm, dd = date_string.split("-")
+        formatted_date = f"{dd}/{mm}/{yyyy}"
+
+        sex = row["sex"]
+        if sex == 0:
+            sex = "Male"
+        elif sex == 1:
+            sex = "Female"
+        else:
+            sex = "Unknown"
+
+        scp_code_dict = row["scp_codes"]
+        scp_codes = [scp_code for scp_code, score in scp_code_dict.items() if score >= 0]
+        superclasses = row["diagnostic_superclass"]
+        sl_codes = df_sl_database.loc[ecg_id]["statements"] if ecg_id in df_sl_database.index else []
+
+        labels: list[str] = []
+        if "NORM" in superclasses:
+            labels.append("NORM")
+        if any(code in sl_codes for code in acute_mi_classes):
+            labels.append("Acute MI")
+        if "MI" in superclasses and not any(code in sl_codes for code in acute_mi_classes):
+            labels.append("Old MI")
+        if "STTC" in superclasses:
+            labels.append("STTC")
+        if "CD" in superclasses:
+            labels.append("CD")
+        if "HYP" in superclasses:
+            labels.append("HYP")
+        if "PAC" in scp_codes:
+            labels.append("PAC")
+        if "PVC" in scp_codes:
+            labels.append("PVC")
+        if "AFIB" in scp_codes or "AFLT" in scp_codes:
+            labels.append("AFIB/AFL")
+        if "STACH" in scp_codes or "SVTAC" in scp_codes or "PSVT" in scp_codes:
+            labels.append("TACHY")
+        if "SBRAD" in scp_codes:
+            labels.append("BRADY")
+
+        input_header = _load_text(record_path)
+        lines = input_header.splitlines()
+        record_line = " ".join(lines[0].strip().split(" ")[:4]) + f" {time_string} {formatted_date}"
+        signal_lines = [
+            line.strip()
+            for line in lines[1:]
+            if line.strip() and not line.startswith("#")
+        ]
+        comment_lines = [
+            line.strip()
+            for line in lines[1:]
+            if line.startswith("#")
+            and not any(
+                line.startswith(prefix)
+                for prefix in ("# Age:", "# Sex:", "# Height:", "# Weight:", SUBSTRING_LABELS)
+            )
+        ]
+        comment_lines.extend(
+            [
+                f"# Age: {cast_int_float_unknown(row['age'])}",
+                f"# Sex: {sex}",
+                f"# Height: {cast_int_float_unknown(row['height'])}",
+                f"# Weight: {cast_int_float_unknown(row['weight'])}",
+                f"{SUBSTRING_LABELS} {', '.join(labels)}",
+            ]
+        )
+
+        target_header = output_folder / f"{record}.hea"
+        target_header.parent.mkdir(parents=True, exist_ok=True)
+        target_header.write_text(
+            "\n".join([record_line, *signal_lines, *comment_lines]).strip() + "\n",
+            encoding="utf-8",
+        )
+
+        if input_folder.resolve() != output_folder.resolve():
+            for signal_file in get_signal_files_from_header(input_header):
+                source_signal = record_path.parent / signal_file
+                target_signal = target_header.parent / signal_file
+                if source_signal.is_file():
+                    shutil.copy2(source_signal, target_signal)
+                    copied_signal_files += 1
+
+    return {
+        "record_count": len(records),
+        "output_dir": str(output_folder),
+        "copied_signal_files": copied_signal_files,
+    }
+
+
+def attach_generated_images(*, input_folder: Path, output_folder: Path) -> dict[str, Any]:
+    image_extensions = {".png", ".jpg", ".jpeg"}
+    image_files = sorted(
+        [path for path in input_folder.rglob("*") if path.is_file() and path.suffix.lower() in image_extensions]
+    )
+    record_to_image_files: dict[str, list[str]] = {}
+    for image_file in image_files:
+        record = "-".join(image_file.relative_to(input_folder).with_suffix("").as_posix().split("-")[:1])
+        record_to_image_files.setdefault(record, []).append(image_file.name)
+
+    records = find_records(input_folder)
+    copied_files = 0
+    for record in records:
+        record_image_files = sorted(record_to_image_files.get(record, []))
+        input_header_file = input_folder / f"{record}.hea"
+        output_header_file = output_folder / f"{record}.hea"
+        output_header_file.parent.mkdir(parents=True, exist_ok=True)
+
+        input_header = _load_text(input_header_file)
+        retained_lines = [line for line in input_header.splitlines() if line and not line.startswith(SUBSTRING_IMAGES)]
+        retained_lines.append(f"{SUBSTRING_IMAGES} {', '.join(record_image_files)}")
+        output_header_file.write_text("\n".join(retained_lines).strip() + "\n", encoding="utf-8")
+
+        if input_folder.resolve() != output_folder.resolve():
+            relative_dir = Path(record).parent
+            for signal_file in get_signal_files_from_header(input_header):
+                source_signal = input_folder / relative_dir / signal_file
+                target_signal = output_folder / relative_dir / signal_file
+                if source_signal.is_file():
+                    target_signal.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source_signal, target_signal)
+                    copied_files += 1
+            for image_file in record_image_files:
+                source_image = input_folder / relative_dir / image_file
+                target_image = output_folder / relative_dir / image_file
+                if source_image.is_file():
+                    target_image.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source_image, target_image)
+                    copied_files += 1
+
+    return {
+        "record_count": len(records),
+        "image_count": len(image_files),
+        "copied_files": copied_files,
+        "output_dir": str(output_folder),
+    }
+
+
+def densify_plotted_pixels(
+    *,
+    folder: Path,
+    resample_factor: int,
+    include_augmented: bool = True,
+) -> dict[str, Any]:
+    processed = 0
+    for file_path in sorted(folder.rglob("*.json")):
+        data = json.loads(file_path.read_text(encoding="utf-8"))
+        keys_to_process = ["leads"]
+        if include_augmented and "leads_augmented" in data:
+            keys_to_process.append("leads_augmented")
+
+        for key in keys_to_process:
+            for lead in data.get(key, []):
+                pixels = np.asarray(lead.get("plotted_pixels", []), dtype=float)
+                if len(pixels) < 2:
+                    lead["dense_plotted_pixels"] = pixels.tolist()
+                    continue
+                new_pixels = np.zeros(((len(pixels) - 1) * resample_factor, 2), dtype=float)
+                for index in range(len(pixels) - 1):
+                    start = index * resample_factor
+                    stop = (index + 1) * resample_factor
+                    new_pixels[start:stop, 0] = np.linspace(pixels[index, 0], pixels[index + 1, 0], resample_factor)
+                    new_pixels[start:stop, 1] = np.linspace(pixels[index, 1], pixels[index + 1, 1], resample_factor)
+                lead["dense_plotted_pixels"] = new_pixels.tolist()
+        file_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        processed += 1
+
+    return {
+        "json_files_processed": processed,
+        "resample_factor": resample_factor,
+        "output_dir": str(folder),
+    }
+
+
+def _transfer_file(source_path: Path, target_dir: Path, move: bool) -> None:
+    target_path = target_dir / source_path.name
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    if target_path.exists():
+        target_path.unlink()
+    if move:
+        shutil.move(str(source_path), str(target_dir))
+    else:
+        shutil.copy2(source_path, target_path)
+
+
+def _convert_images(file_paths: list[Path], rotate_image: bool, rgba_to_rgb: bool) -> None:
+    for file_path in file_paths:
+        image = Image.open(file_path)
+        if rgba_to_rgb and image.mode == "RGBA":
+            image = image.convert("RGB")
+        if rotate_image:
+            json_file = file_path.with_suffix(".json")
+            if json_file.is_file():
+                data = json.loads(json_file.read_text(encoding="utf-8"))
+                image = image.rotate(float(data.get("rotate", 0)))
+        image.save(file_path)
+
+
+def _create_mask_from_json(
+    *,
+    json_path: Path,
+    mask_path: Path,
+    rgb: bool,
+    multilabel: bool,
+    plotted_pixels_key: str,
+) -> None:
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    keys_to_use = ["leads_augmented", "leads"] if "leads_augmented" in data else ["leads"]
+    mask_paths = [mask_path.with_name(mask_path.stem + "_augmented.png"), mask_path] if "leads_augmented" in data else [mask_path]
+
+    for key, target_path in zip(keys_to_use, mask_paths):
+        leads = list(data.get(key, []))
+        full_mode_lead = data["full_mode_lead"]
+        full_lead_lengths = [
+            int(lead["end_sample"]) - int(lead["start_sample"])
+            for lead in leads
+            if lead["lead_name"] == full_mode_lead
+        ]
+        max_full_lead_length = max(full_lead_lengths) if full_lead_lengths else None
+        if max_full_lead_length is not None:
+            leads = [
+                lead
+                for lead in leads
+                if lead["lead_name"] != full_mode_lead
+                or int(lead["end_sample"]) - int(lead["start_sample"]) == max_full_lead_length
+            ]
+
+        plotted_pixels: dict[tuple[int, int], int] = {}
+        for lead in leads:
+            lead_name = str(lead["lead_name"])
+            for point in lead.get(plotted_pixels_key, []):
+                row, col = int(point[0]), int(point[1])
+                if row >= data["height"] or col >= data["width"]:
+                    continue
+                plotted_pixels[(row, col)] = LEAD_LABEL_MAPPING[lead_name] if multilabel else 1
+
+        mask = np.zeros((int(data["height"]), int(data["width"])), dtype=np.uint8)
+        for (row, col), value in plotted_pixels.items():
+            mask[row, col] = value
+        if rgb:
+            mask = np.stack([mask] * 3, axis=-1)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(mask).save(target_path)
+
+
+def create_nnunet_dataset(
+    *,
+    input_data: Path,
+    database_file: Path,
+    output_folder: Path,
+    move: bool,
+    mask: bool,
+    mask_multilabel: bool,
+    rgba_to_rgb: bool,
+    gray_to_rgb: bool,
+    rotate_image: bool,
+    plotted_pixels_key: str,
+    no_split: bool,
+) -> dict[str, Any]:
+    if no_split:
+        data_groups = {"imagesTr": [path for path in input_data.rglob("*") if path.is_file()], "imagesTv": [], "imagesTs": []}
+    else:
+        dg = pd.read_csv(database_file, index_col="ecg_id")
+        dg["file_start"] = dg.index.map(lambda value: str(value).zfill(5))
+        all_file_paths = [path for path in input_data.rglob("*") if path.is_file()]
+        data_groups = {"imagesTr": [], "imagesTv": [], "imagesTs": []}
+        for _, row in dg.iterrows():
+            file_start = row["file_start"]
+            matches = [path for path in all_file_paths if f"{file_start}_hr" in path.as_posix()]
+            strat_fold = int(row["strat_fold"])
+            if strat_fold in {1, 2, 3, 4, 5, 6, 7, 8}:
+                data_groups["imagesTr"].extend(matches)
+            elif strat_fold == 9:
+                data_groups["imagesTv"].extend(matches)
+            elif strat_fold == 10:
+                data_groups["imagesTs"].extend(matches)
+
+    for group_name, file_paths in data_groups.items():
+        target_dir = output_folder / group_name
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for file_path in file_paths:
+            _transfer_file(file_path, target_dir, move)
+
+    if rgba_to_rgb or rotate_image:
+        for folder in ("imagesTr", "imagesTv", "imagesTs"):
+            png_paths = sorted((output_folder / folder).glob("*.png"))
+            _convert_images(png_paths, rotate_image=rotate_image, rgba_to_rgb=rgba_to_rgb)
+
+    if mask:
+        for folder in ("imagesTr", "imagesTv", "imagesTs"):
+            old_folder_path = output_folder / folder
+            new_folder_path = output_folder / folder.replace("imagesT", "labelsT")
+            new_folder_path.mkdir(parents=True, exist_ok=True)
+            for json_path in sorted(old_folder_path.glob("*.json")):
+                mask_path = new_folder_path / json_path.name.replace("_0000.json", ".png")
+                _create_mask_from_json(
+                    json_path=json_path,
+                    mask_path=mask_path,
+                    rgb=gray_to_rgb,
+                    multilabel=mask_multilabel,
+                    plotted_pixels_key=plotted_pixels_key,
+                )
+
+    num_training = len(list((output_folder / "imagesTr").glob("*.png")))
+    num_validation = len(list((output_folder / "imagesTv").glob("*.png")))
+    num_test = len(list((output_folder / "imagesTs").glob("*.png")))
+
+    labels_dict: dict[str, int]
+    if mask_multilabel:
+        labels_dict = {"background": 0, **LEAD_LABEL_MAPPING}
+    else:
+        labels_dict = {"background": 0, "signal": 1}
+    dataset_json = {
+        "channel_names": {"0": "Signals"},
+        "labels": labels_dict,
+        "numTraining": num_training,
+        "file_ending": ".png",
+    }
+    (output_folder / "dataset.json").write_text(json.dumps(dataset_json, indent=2) + "\n", encoding="utf-8")
+
+    return {
+        "output_dir": str(output_folder),
+        "num_training_images": num_training,
+        "num_validation_images": num_validation,
+        "num_test_images": num_test,
+        "mask_multilabel": mask_multilabel,
+    }

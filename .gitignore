@@ -153,3 +153,17 @@ configs/local/default.yaml
 .aim
 
 /notebooks/lightning_logs
+
+# macOS
+.DS_Store
+
+# Kaggle / digitiser generated assets
+/data/ptb-xl/
+/data/ptb-xl-plus/
+/data/ecg-old/
+/data/extracted-ecg-v1/
+/data/extracted-ecg-v2/
+/outputs/
+/external/ECG-Digitiser/models/
+/external/ECG-Digitiser/nnUNet_preprocessed/
+/external/ECG-Digitiser/nnUNet_results/

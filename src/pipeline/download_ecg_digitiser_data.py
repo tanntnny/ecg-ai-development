@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import rootutils
+from rich.console import Console
+from rich.table import Table
+
+rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
+
+from src.pipeline.ecg_digitiser_support import write_json
+
+
+PTBXL_VERSION = "1.0.3"
+PTBXL_PLUS_VERSION = "1.0.1"
+
+
+def _resolve_dir(raw_value: str, project_root: Path) -> Path:
+    path = Path(str(raw_value)).expanduser()
+    if not path.is_absolute():
+        path = (project_root / path).resolve()
+    return path
+
+
+def _required_paths(cfg: Any, project_root: Path) -> dict[str, Path]:
+    ptbxl_dir = _resolve_dir(str(cfg.pipeline.ptbxl_dir), project_root)
+    ptbxl_plus_dir = _resolve_dir(str(cfg.pipeline.ptbxl_plus_dir), project_root)
+    records_subdir = str(getattr(cfg.pipeline, "records_subdir", "records500"))
+    return {
+        "ptbxl_dir": ptbxl_dir,
+        "ptbxl_plus_dir": ptbxl_plus_dir,
+        "ptbxl_database_file": ptbxl_dir / "ptbxl_database.csv",
+        "ptbxl_mapping_file": ptbxl_dir / "scp_statements.csv",
+        "records_input_dir": ptbxl_dir / records_subdir,
+        "sl_database_file": ptbxl_plus_dir / "labels" / "12sl_statements.csv",
+        "sl_mapping_file": ptbxl_plus_dir / "labels" / "mapping" / "12slv23ToSNOMED.csv",
+    }
+
+
+def _ptbxl_url(version: str, relative_path: str) -> str:
+    return f"https://physionet.org/files/ptb-xl/{version}/{relative_path}"
+
+
+def _ptbxl_plus_url(version: str, relative_path: str) -> str:
+    return f"https://physionet.org/files/ptb-xl-plus/{version}/{relative_path}"
+
+
+def _download_file(url: str, target_path: Path, overwrite: bool) -> dict[str, Any]:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    if target_path.exists() and not overwrite:
+        return {"url": url, "target_path": str(target_path), "downloaded": False}
+    with urllib.request.urlopen(url) as response, target_path.open("wb") as output:
+        output.write(response.read())
+    return {"url": url, "target_path": str(target_path), "downloaded": True}
+
+
+def _fetch_ptbxl_record_index() -> list[str]:
+    with urllib.request.urlopen(_ptbxl_url(PTBXL_VERSION, "RECORDS")) as response:
+        content = response.read().decode("utf-8")
+    return [line.strip() for line in content.splitlines() if line.strip()]
+
+
+def _filter_record_index(record_index: list[str], records_subdir: str) -> list[str]:
+    prefix = f"{records_subdir.strip('/')}/"
+    return [record for record in record_index if record.startswith(prefix)]
+
+
+def _download_records(records_subdir: str, ptbxl_dir: Path, overwrite: bool) -> dict[str, Any]:
+    import wfdb
+
+    record_index = _fetch_ptbxl_record_index()
+    record_selector = _filter_record_index(record_index, records_subdir)
+    if not record_selector:
+        raise ValueError(
+            f"No PTB-XL records matched records_subdir='{records_subdir}' in the root RECORDS index."
+        )
+    wfdb.dl_database(
+        "ptb-xl",
+        str(ptbxl_dir),
+        records=record_selector,
+        annotators=None,
+        keep_subdirs=True,
+        overwrite=overwrite,
+    )
+    return {
+        "dataset": "ptb-xl",
+        "dataset_version": PTBXL_VERSION,
+        "records_subdir": records_subdir,
+        "record_count": len(record_selector),
+        "records": record_selector,
+        "target_dir": str(ptbxl_dir),
+    }
+
+
+def _validate_required_paths(required: dict[str, Path]) -> dict[str, str]:
+    return {name: str(path) for name, path in required.items() if not path.exists()}
+
+
+def _print_table(console: Console, title: str, rows: list[tuple[str, Any]]) -> None:
+    table = Table(title=title)
+    table.add_column("Field")
+    table.add_column("Value")
+    for field, value in rows:
+        table.add_row(str(field), str(value))
+    console.print(table)
+
+
+def run(cfg: Any) -> None:
+    console = Console()
+    project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
+    work_dir = _resolve_dir(str(cfg.pipeline.work_dir), project_root)
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    required = _required_paths(cfg, project_root)
+    overwrite = bool(getattr(cfg.pipeline, "overwrite", False))
+    download_enabled = bool(getattr(cfg.pipeline, "download", True))
+    records_subdir = str(getattr(cfg.pipeline, "records_subdir", "records500"))
+
+    _print_table(
+        console,
+        "ECG Digitiser Data Download",
+        [
+            ("ptbxl_dir", required["ptbxl_dir"]),
+            ("ptbxl_plus_dir", required["ptbxl_plus_dir"]),
+            ("records_input_dir", required["records_input_dir"]),
+            ("work_dir", work_dir),
+            ("download", download_enabled),
+            ("overwrite", overwrite),
+        ],
+    )
+
+    download_summary: dict[str, Any] = {
+        "work_dir": str(work_dir),
+        "download_enabled": download_enabled,
+        "overwrite": overwrite,
+        "downloads": [],
+    }
+
+    if download_enabled:
+        required["ptbxl_dir"].mkdir(parents=True, exist_ok=True)
+        required["ptbxl_plus_dir"].mkdir(parents=True, exist_ok=True)
+
+        download_summary["downloads"].append(
+            _download_file(
+                _ptbxl_url(PTBXL_VERSION, "ptbxl_database.csv"),
+                required["ptbxl_database_file"],
+                overwrite=overwrite,
+            )
+        )
+        download_summary["downloads"].append(
+            _download_file(
+                _ptbxl_url(PTBXL_VERSION, "scp_statements.csv"),
+                required["ptbxl_mapping_file"],
+                overwrite=overwrite,
+            )
+        )
+        download_summary["downloads"].append(
+            _download_file(
+                _ptbxl_plus_url(PTBXL_PLUS_VERSION, "labels/12sl_statements.csv"),
+                required["sl_database_file"],
+                overwrite=overwrite,
+            )
+        )
+        download_summary["downloads"].append(
+            _download_file(
+                _ptbxl_plus_url(PTBXL_PLUS_VERSION, "labels/mapping/12slv23ToSNOMED.csv"),
+                required["sl_mapping_file"],
+                overwrite=overwrite,
+            )
+        )
+        download_summary["records_download"] = _download_records(
+            records_subdir=records_subdir,
+            ptbxl_dir=required["ptbxl_dir"],
+            overwrite=overwrite,
+        )
+
+    missing = _validate_required_paths(required)
+    if missing:
+        raise FileNotFoundError(
+            "Missing required PTB-XL inputs after download/validation:\n"
+            + "\n".join(f"- {name}: {path}" for name, path in missing.items())
+        )
+
+    manifest = {
+        "workflow": "ecg_digitiser_data",
+        "ptbxl_dir": str(required["ptbxl_dir"]),
+        "ptbxl_plus_dir": str(required["ptbxl_plus_dir"]),
+        "records_input_dir": str(required["records_input_dir"]),
+        "ptbxl_database_file": str(required["ptbxl_database_file"]),
+        "ptbxl_mapping_file": str(required["ptbxl_mapping_file"]),
+        "sl_database_file": str(required["sl_database_file"]),
+        "sl_mapping_file": str(required["sl_mapping_file"]),
+        "work_dir": str(work_dir),
+        "validated": True,
+        "download_summary": download_summary,
+    }
+    manifest_path = work_dir / "source_manifest.json"
+    write_json(manifest_path, manifest)
+    console.print(f"[green]Prepared ECG digitiser source data.[/green] Manifest: {manifest_path}")

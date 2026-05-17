@@ -1,0 +1,294 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+from scipy.io import wavfile
+
+from src.pipeline import run_pipeline
+from src.pipeline.build_ecg_data_csv import _build_rows
+from src.pipeline.config import load_preset, merge_stage_config
+from src.pipeline.preprocess_ecg import run as run_preprocess_pipeline
+
+
+def _write_point_csv(path: Path) -> None:
+    rows = []
+    for lead_index, lead in enumerate(["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]):
+        for x in range(10):
+            rows.append({"lead": lead, "x": float(x * 10), "y": float(lead_index + x)})
+    pd.DataFrame(rows).to_csv(path, index=False)
+
+
+def test_merge_stage_config_merges_shared_values(tmp_path: Path) -> None:
+    preset_path = tmp_path / "preset.toml"
+    preset_path.write_text(
+        "\n".join(
+            [
+                'name = "demo"',
+                "",
+                "[shared]",
+                'save_folder = "data/ecg-alpha-v1"',
+                "target_fs = 100",
+                "",
+                "[preprocess_ecg]",
+                'source_type = "points_csv"',
+                'metadata_csv = "meta.csv"',
+                'output_dir = "preprocessed"',
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    preset = load_preset(preset_path)
+    preset["_path"] = str(preset_path)
+    merged = merge_stage_config(preset, "preprocess_ecg")
+
+    assert merged["save_folder"] == "data/ecg-alpha-v1"
+    assert merged["target_fs"] == 100
+    assert merged["metadata_csv"] == "meta.csv"
+    assert merged["preset_name"] == "demo"
+
+
+def test_run_pipeline_preprocess_points_csv(tmp_path: Path) -> None:
+    point_csv = tmp_path / "sample.csv"
+    _write_point_csv(point_csv)
+
+    metadata_csv = tmp_path / "data_config.csv"
+    pd.DataFrame(
+        [{"file": str(point_csv), "age": 42, "sex": "F", "name": "sample_1", "cv_risk": 2.1}]
+    ).to_csv(metadata_csv, index=False)
+
+    output_dir = tmp_path / "preprocessed"
+    preset_path = tmp_path / "preset.toml"
+    preset_path.write_text(
+        "\n".join(
+            [
+                'name = "points-csv"',
+                "",
+                "[shared]",
+                "target_fs = 100",
+                "target_length = 500",
+                "",
+                "[preprocess_ecg]",
+                'source_type = "points_csv"',
+                f'metadata_csv = "{metadata_csv.as_posix()}"',
+                f'output_dir = "{output_dir.as_posix()}"',
+                f'data_config_path = "{metadata_csv.as_posix()}"',
+                "duration_sec = 2.5",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    run_pipeline("preprocess_ecg", preset_path)
+
+    tensor_path = output_dir / "sample.pt"
+    assert tensor_path.is_file()
+    tensor = torch.load(tensor_path)
+    assert tuple(tensor.shape) == (12, 500)
+
+
+def test_build_rows_normalizes_cv_risk_field(tmp_path: Path) -> None:
+    grouped_rows = {
+        "sample_1": [
+            {"id": "sample_1", "lead": lead, "wav_abs": (tmp_path / f"sample_1_lead_{lead}.wav")}
+            for lead in ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
+        ]
+    }
+    metadata_by_id = {"sample_1": {"sex": "F", "age": 30, "cv_risk": 4.2}}
+    excel_ids = {"sample_1"}
+
+    output_rows, stats = _build_rows(
+        grouped_rows=grouped_rows,
+        metadata_by_id=metadata_by_id,
+        excel_ids=excel_ids,
+        csv_parent=tmp_path,
+    )
+
+    assert stats["ids_kept"] == 1
+    assert len(output_rows) == 12
+    assert output_rows[0]["cv_risk"] == 4.2
+
+
+def test_preprocess_wav_manifest_writes_training_artifacts(tmp_path: Path) -> None:
+    wav_dir = tmp_path / "wavs"
+    wav_dir.mkdir()
+    sample_id = "sample_1"
+    manifest_rows = []
+    waveform = (np.sin(np.linspace(0, 10, 600)) * 30000).astype(np.int16)
+
+    for lead in ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]:
+        wav_path = wav_dir / f"{sample_id}_lead_{lead}.wav"
+        wavfile.write(wav_path, 500, waveform)
+        manifest_rows.append(
+            {
+                "id": sample_id,
+                "wav": str(wav_path.relative_to(tmp_path)),
+                "lead": lead,
+                "sex": "M",
+                "age": 50,
+                "cv_risk": 3.5,
+            }
+        )
+
+    manifest_csv = tmp_path / "data.csv"
+    pd.DataFrame(manifest_rows).to_csv(manifest_csv, index=False)
+
+    output_dir = tmp_path / "preprocessed"
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_type="wav_manifest",
+            manifest_csv=str(manifest_csv),
+            output_dir=str(output_dir),
+            target_fs=100,
+            target_length=500,
+            bandpass_low_hz=0.05,
+            bandpass_high_hz=47.0,
+            bandpass_order=101,
+        )
+    )
+
+    run_preprocess_pipeline(cfg)
+
+    data_config_path = output_dir / "data_config.csv"
+    tensor_path = output_dir / f"{sample_id}.pt"
+    assert data_config_path.is_file()
+    assert tensor_path.is_file()
+
+    data_config = pd.read_csv(data_config_path)
+    assert list(data_config.columns) == ["file", "age", "sex", "name", "cv_risk"]
+    tensor = torch.load(tensor_path)
+    assert tuple(tensor.shape) == (12, 500)
+
+
+def test_extract_ecg_writes_skip_manifest_when_points_missing(tmp_path: Path) -> None:
+    cv2 = pytest.importorskip("cv2")
+    from src.pipeline.extract_ecg import run as run_extract_pipeline
+
+    image_dir = tmp_path / "images"
+    points_dir = tmp_path / "points"
+    output_dir = tmp_path / "output"
+    image_dir.mkdir()
+    points_dir.mkdir()
+
+    image_path = image_dir / "sample.png"
+    blank = np.full((100, 200), 255, dtype=np.uint8)
+    assert cv2.imwrite(str(image_path), blank)
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            image_dir=str(image_dir),
+            points_dir=str(points_dir),
+            output_dir=str(output_dir),
+            max_iters=-1,
+            save_debug=False,
+            fallback_prefix_match=True,
+            sampling_rate=500,
+            time_per_pixel=0.04,
+            amplitude_per_pixel=0.1,
+            points_reference_width=1000,
+            points_reference_height=600,
+            outlier_filter=SimpleNamespace(enabled=True, mode="neighbor_x_gap", k=6.0, min_points=20, max_remove_ratio=0.15),
+            viterbi=SimpleNamespace(
+                hint_enabled=True,
+                max_jump=200,
+                smooth_penalty=0.5,
+                holding_penalty=0.005,
+                holding_deadzone_px=50,
+                ink_bonus=30.0,
+                hint_weight=35.0,
+                hint_flat_radius_px=7,
+                hint_decay_px=16.0,
+                x_margin_px=6,
+                y_margin_px=120,
+                qrs_adaptive=SimpleNamespace(
+                    enabled=True,
+                    window_radius_px=18,
+                    min_peak_separation_px=6,
+                    enforce_one_pos_one_neg=True,
+                    hint_flat_radius_expand_px=20,
+                    hint_expand_weight_scale=1.0,
+                    ink_bonus_scale=3.0,
+                    force_include_qrs_marks=True,
+                    qrs_mark_y_tolerance_px=1,
+                    non_qrs_y_thin_enabled=True,
+                    non_qrs_y_thin_kernel_px=3,
+                    non_qrs_y_thin_iterations=1,
+                    non_qrs_y_thin_min_fg_keep_ratio=0.60,
+                    non_qrs_y_thin_min_col_keep_ratio=0.35,
+                    non_qrs_y_thin_max_fallback_attempts=2,
+                ),
+            ),
+            qrs=SimpleNamespace(
+                enabled=True,
+                smooth_window=7,
+                curvature_weight=1.2,
+                energy_percentile=92.0,
+                min_distance_px=100,
+                marker_radius=3,
+                peak_search_radius_px=8,
+                baseline_window_px=31,
+                peak_polarity="auto",
+            ),
+            dense_crop=SimpleNamespace(
+                step3_expand_px=50,
+                thin_rod_filter_enabled=True,
+                thin_rod_distance_thresh=12.0,
+                thin_rod_recover_kernel=3,
+                thin_rod_recover_iterations=1,
+            ),
+            bsearch=SimpleNamespace(
+                mode="score_search",
+                invert=True,
+                min_len_ratio=0.60,
+                straight_eps=1.5,
+                blur_ksize=3,
+                max_iter=12,
+                downscale_factor=1.0,
+                use_dilation=True,
+                eval_dilation_kernel_size=6,
+                eval_dilation_iterations=2,
+                min_long_components=3,
+                weight_bg=0.65,
+                weight_curve=0.4,
+                target_fg_ratio=0.08,
+                coarse_step=8,
+                score_ignore_left_ratio=0.03,
+                score_ignore_right_ratio=0.03,
+                score_ignore_top_ratio=0.02,
+                score_ignore_bottom_ratio=0.12,
+                contrast_aware=SimpleNamespace(
+                    enabled=True,
+                    low_contrast=0.30,
+                    high_contrast=0.55,
+                    max_delta_threshold=10,
+                    policy="balanced",
+                ),
+            ),
+            artifact_filter=SimpleNamespace(
+                enabled=True,
+                dark_thresh=40,
+                left_margin_ratio=0.06,
+                right_margin_ratio=0.02,
+                top_margin_ratio=0.02,
+                bottom_margin_ratio=0.10,
+                min_area=1000,
+                max_width_ratio=0.18,
+                max_height_ratio=0.25,
+                min_fill_ratio=0.35,
+            ),
+        )
+    )
+
+    run_extract_pipeline(cfg)
+
+    skipped_path = output_dir / "skipped_images.json"
+    assert skipped_path.is_file()
+    skipped = json.loads(skipped_path.read_text(encoding="utf-8"))
+    assert skipped["skipped_count"] == 1
+    assert skipped["skipped_images"][0]["reason"] == "no_matching_points_csv"

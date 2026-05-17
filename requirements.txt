@@ -1,8 +1,12 @@
 # --------- pytorch --------- #
+numpy>=1.24.0,<2.0
 torch>=2.0.0
 torchvision>=0.15.0
 lightning>=2.0.0
 torchmetrics>=0.11.4
+scipy>=1.10.0
+scikit-learn>=1.3.0
+wfdb>=4.1.2
 
 # --------- hydra --------- #
 hydra-core==1.3.2
@@ -18,7 +22,12 @@ wandb
 
 # --------- others --------- #
 rootutils       # standardizing the project root setup
+pandas>=2.0.0
+openpyxl>=3.1.0
+opencv-python-headless>=4.8.0
 pre-commit      # hooks for applying linters on commit
 rich            # beautiful text formatting in terminal
+tomli; python_version < "3.11"
+tqdm>=4.65.0
 pytest          # tests
 # sh            # for running bash commands in some tests (linux/macos only)
