@@ -4,7 +4,19 @@ This repository can now orchestrate the `external/ECG-Digitiser` training path w
 
 ## Commands
 
-Download and stage PTB-XL plus PTB-XL+ assets:
+Download and stage PTB-XL plus PTB-XL+ assets locally:
+
+```bash
+bash scripts/download_ecg_digitiser_data.sh
+```
+
+The wrapper defaults to `conf/presets/ecg-digitiser-download.toml` and writes:
+
+```text
+outputs/ecg-digitiser-data/source_manifest.json
+```
+
+You can still call the Python entrypoint directly:
 
 ```bash
 python src/download_ecg_digitiser_data.py --preset conf/presets/ecg-digitiser-download.toml
@@ -19,13 +31,25 @@ python src/pipeline.py download_ecg_digitiser_data --preset conf/presets/ecg-dig
 Prepare PTB-XL records, generate synthetic ECG pages, densify plotted pixels, and package the nnUNet dataset:
 
 ```bash
-python src/pipeline.py prepare_ecg_digitiser_data --preset conf/presets/ecg-digitiser-prepare.toml
+sbatch scripts/batch/prepare_ecg_digitiser_data.sh
 ```
 
 Train the segmentation model with nnUNet:
 
 ```bash
-python src/train_digitiser.py --preset conf/presets/ecg-digitiser-train.toml
+sbatch scripts/batch/train_ecg_digitiser.sh
+```
+
+Submit the full Lanta prepare → train chain with an `afterok` dependency:
+
+```bash
+bash scripts/batch/submit_ecg_digitiser_pipeline.sh
+```
+
+Set `RUN_DOWNLOAD=1` if you also want that wrapper to run the local download step before the `sbatch` submissions:
+
+```bash
+RUN_DOWNLOAD=1 bash scripts/batch/submit_ecg_digitiser_pipeline.sh
 ```
 
 Run digitization inference with the trained model:
@@ -39,6 +63,9 @@ python src/eval.py ecg_digitiser --preset conf/presets/ecg-digitiser-nnunet.toml
 - The download stage fetches PTB-XL metadata and `records500` from PhysioNet via `wfdb`, and fetches the required PTB-XL+ label CSVs via direct HTTPS URLs.
 - The synthetic image generator may run in a different Python environment from this repo. Set `generator_python` in the prepare preset accordingly.
 - nnUNet CLIs must already be installed and on `PATH` for `train_digitiser.py`.
+- The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.
+- `conf/presets/ecg-digitiser-train.toml` now defaults to `device = "cuda"` for the GPU batch job.
+- Pretrained upstream `ECG-Digitiser` weights are not part of this flow. Git LFS retrieval is intentionally unsupported here; the supported path is to train new nnU-Net weights from the generated dataset.
 
 ## Main Artifacts
 
