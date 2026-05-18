@@ -7,6 +7,7 @@ export REPO_ROOT
 
 : "${ENABLE_MODULES:=0}"
 : "${ENABLE_CONDA:=0}"
+: "${REQUIRE_CUDA:=0}"
 
 cd "$REPO_ROOT"
 mkdir -p "$REPO_ROOT/logs"
@@ -48,7 +49,9 @@ if [[ -n "${CUDA_HOME:-}" ]] && [[ -d "${CUDA_HOME}" ]]; then
   export CPLUS_INCLUDE_PATH="${CPLUS_INCLUDE_PATH:-}:${CUDA_HOME}/include"
   export CPATH="${CPATH:-}:${CUDA_HOME}/include"
 else
-  echo "[common.sh] WARNING: CUDA_HOME not found. GPU jobs may fail if CUDA is required." >&2
+  if [[ "$REQUIRE_CUDA" == "1" ]]; then
+    echo "[common.sh] WARNING: CUDA_HOME not found. GPU jobs may fail if CUDA is required." >&2
+  fi
 fi
 
 if [[ -n "${SLURM_NODELIST:-}" ]] && command -v scontrol >/dev/null 2>&1; then

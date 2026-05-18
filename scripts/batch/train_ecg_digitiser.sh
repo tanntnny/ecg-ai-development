@@ -25,6 +25,7 @@ fi
 : "${ENABLE_MODULES:=1}"
 : "${ENABLE_CONDA:=1}"
 : "${CONDA_ENV:=ai-env}"
+: "${REQUIRE_CUDA:=1}"
 
 source "$REPO_ROOT/scripts/slurm/common.sh"
 source "$REPO_ROOT/scripts/slurm/hf.sh"

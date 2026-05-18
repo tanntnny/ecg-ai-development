@@ -6,6 +6,15 @@ from typing import Any
 
 import rootutils
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    DownloadColumn,
+    Progress,
+    TaskProgressColumn,
+    TextColumn,
+    TimeElapsedColumn,
+    TransferSpeedColumn,
+)
 from rich.table import Table
 
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
@@ -62,12 +71,52 @@ def _ptbxl_plus_url(version: str, relative_path: str) -> str:
 
 
 def _download_file(url: str, target_path: Path, overwrite: bool) -> dict[str, Any]:
+    console = Console()
+    chunk_size = 1024 * 1024
     target_path.parent.mkdir(parents=True, exist_ok=True)
     if target_path.exists() and not overwrite:
-        return {"url": url, "target_path": str(target_path), "downloaded": False}
+        size_bytes = target_path.stat().st_size
+        console.print(f"[cyan]Reusing existing file:[/cyan] {target_path} ({size_bytes} bytes)")
+        return {"url": url, "target_path": str(target_path), "downloaded": False, "size_bytes": size_bytes}
+
+    console.print(f"[cyan]Downloading:[/cyan] {url}")
     with urllib.request.urlopen(url) as response, target_path.open("wb") as output:
-        output.write(response.read())
-    return {"url": url, "target_path": str(target_path), "downloaded": True}
+        total_header = response.headers.get("Content-Length")
+        total_bytes = int(total_header) if total_header and total_header.isdigit() else None
+        downloaded_bytes = 0
+
+        with Progress(
+            TextColumn("{task.description}"),
+            BarColumn(),
+            TaskProgressColumn(),
+            DownloadColumn(),
+            TransferSpeedColumn(),
+            TimeElapsedColumn(),
+            console=console,
+            transient=True,
+        ) as progress:
+            task_id = progress.add_task(
+                f"-> {target_path.name}",
+                total=total_bytes,
+            )
+            while True:
+                chunk = response.read(chunk_size)
+                if not chunk:
+                    break
+                output.write(chunk)
+                downloaded_bytes += len(chunk)
+                progress.update(task_id, advance=len(chunk))
+
+    console.print(
+        f"[green]Saved[/green] {target_path} "
+        f"({downloaded_bytes if downloaded_bytes > 0 else target_path.stat().st_size} bytes)"
+    )
+    return {
+        "url": url,
+        "target_path": str(target_path),
+        "downloaded": True,
+        "size_bytes": downloaded_bytes if downloaded_bytes > 0 else target_path.stat().st_size,
+    }
 
 
 def _fetch_ptbxl_record_index() -> list[str]:
@@ -84,12 +133,17 @@ def _filter_record_index(record_index: list[str], records_subdir: str) -> list[s
 def _download_records(records_subdir: str, ptbxl_dir: Path, overwrite: bool) -> dict[str, Any]:
     import wfdb
 
+    console = Console()
     record_index = _fetch_ptbxl_record_index()
     record_selector = _filter_record_index(record_index, records_subdir)
     if not record_selector:
         raise ValueError(
             f"No PTB-XL records matched records_subdir='{records_subdir}' in the root RECORDS index."
         )
+    console.print(
+        f"[cyan]Downloading PTB-XL records via wfdb:[/cyan] "
+        f"{len(record_selector)} records from '{records_subdir}' into {ptbxl_dir}"
+    )
     wfdb.dl_database(
         "ptb-xl",
         str(ptbxl_dir),
@@ -98,6 +152,7 @@ def _download_records(records_subdir: str, ptbxl_dir: Path, overwrite: bool) -> 
         keep_subdirs=True,
         overwrite=overwrite,
     )
+    console.print("[green]Completed PTB-XL record download.[/green]")
     return {
         "dataset": "ptb-xl",
         "dataset_version": PTBXL_VERSION,
