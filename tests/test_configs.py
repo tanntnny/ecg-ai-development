@@ -35,3 +35,18 @@ def test_eval_config(cfg_eval: DictConfig) -> None:
     hydra.utils.instantiate(cfg_eval.data)
     hydra.utils.instantiate(cfg_eval.model)
     hydra.utils.instantiate(cfg_eval.trainer)
+
+
+def test_cv_config(cfg_cv: DictConfig) -> None:
+    """Tests the cross-validation configuration provided by the `cfg_cv` pytest fixture."""
+    assert cfg_cv
+    assert cfg_cv.cv
+    assert cfg_cv.data
+    assert cfg_cv.model
+    assert cfg_cv.trainer
+
+    HydraConfig().set_config(cfg_cv)
+
+    hydra.utils.instantiate(cfg_cv.data)
+    hydra.utils.instantiate(cfg_cv.model)
+    hydra.utils.instantiate(cfg_cv.trainer)

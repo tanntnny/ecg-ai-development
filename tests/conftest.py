@@ -6,7 +6,7 @@ import pytest
 import rootutils
 from hydra import compose, initialize
 from hydra.core.global_hydra import GlobalHydra
-from omegaconf import DictConfig, open_dict
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 
 @pytest.fixture(scope="package")
@@ -61,6 +61,42 @@ def cfg_eval_global() -> DictConfig:
     return cfg
 
 
+@pytest.fixture(scope="package")
+def cfg_cv_global() -> DictConfig:
+    """A pytest fixture for setting up a default Hydra DictConfig for cross-validation."""
+    with initialize(version_base="1.3", config_path="../configs"):
+        cfg = compose(config_name="cv.yaml", return_hydra_config=True, overrides=[])
+
+        with open_dict(cfg):
+            cfg.paths.root_dir = str(rootutils.find_root(indicator=".project-root"))
+            cfg.trainer.max_epochs = 1
+            cfg.trainer.limit_train_batches = 0.01
+            cfg.trainer.limit_val_batches = 0.1
+            cfg.trainer.limit_test_batches = 0.1
+            cfg.trainer.accelerator = "cpu"
+            cfg.trainer.devices = 1
+            cfg.data.num_workers = 0
+            cfg.data.pin_memory = False
+            cfg.cv.num_folds = 2
+            cfg.cv.holdout_test_size = 0.2
+            cfg.extras.print_config = False
+            cfg.extras.enforce_tags = False
+            cfg.logger = None
+            cfg.model = OmegaConf.create(
+                {
+                    "_target_": "tests.helpers.dummy_ecg_module.DummyEcgLitModule",
+                    "target": "${data.target}",
+                    "optimizer": {
+                        "_target_": "torch.optim.SGD",
+                        "_partial_": True,
+                        "lr": 0.01,
+                    },
+                }
+            )
+
+    return cfg
+
+
 @pytest.fixture(scope="function")
 def cfg_train(cfg_train_global: DictConfig, tmp_path: Path) -> DictConfig:
     """A pytest fixture built on top of the `cfg_train_global()` fixture, which accepts a temporary
@@ -74,6 +110,20 @@ def cfg_train(cfg_train_global: DictConfig, tmp_path: Path) -> DictConfig:
     :return: A DictConfig with updated output and log directories corresponding to `tmp_path`.
     """
     cfg = cfg_train_global.copy()
+
+    with open_dict(cfg):
+        cfg.paths.output_dir = str(tmp_path)
+        cfg.paths.log_dir = str(tmp_path)
+
+    yield cfg
+
+    GlobalHydra.instance().clear()
+
+
+@pytest.fixture(scope="function")
+def cfg_cv(cfg_cv_global: DictConfig, tmp_path: Path) -> DictConfig:
+    """A pytest fixture built on top of the `cfg_cv_global()` fixture."""
+    cfg = cfg_cv_global.copy()
 
     with open_dict(cfg):
         cfg.paths.output_dir = str(tmp_path)

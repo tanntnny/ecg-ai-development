@@ -8,20 +8,28 @@ Ensure you have the necessary dependencies installed:
 pip install -r requirements.txt
 ```
 2. Data Preparation
-The preprocessing pipeline follows the methodology established in the HuBERT-ECG paper to ensure signal normalization and sampling consistency.
+The repo now supports both the original point-CSV preprocessing path and a migrated extraction pipeline for image-based ECG preparation.
 
-**Step A: Setup Metadata**
-Create a data_config.csv file containing the metadata for your dataset. The expected format is:
+**Path A: Existing point-CSV preprocessing**
+Create a `data_config.csv` file containing the metadata for your dataset. The expected format is:
 | file | age | sex | name | cv_risk |
 |--|--|--|--|--|
 | path\to\1_xxxxxx.csv | 44 | F | 1_xxxxxx | 2.62 |
 | path\to\2_yyyyyy.csv | 46 | M | 2_yyyyyy | 1.32 |
 
-**Step B: Run Preprocessing**
 Run the following command to process the raw signals into a format ready for model training:
 ```
-python preprocess_ecg.py --metadata=path/to/data_config.csv
+python src/data/preprocess_ecg.py --metadata=path/to/data/ecg-old/preprocessed/data_config.csv
 ```
+
+**Path B: Migrated extraction pipeline**
+Run individual extraction stages from a TOML preset:
+```bash
+python src/pipeline.py extract_ecg --preset conf/presets/ecg-extracted-alpha-v1.toml
+python src/pipeline.py build_ecg_data_csv --preset conf/presets/ecg-extracted-alpha-v1.toml
+python src/pipeline.py preprocess_ecg --preset conf/presets/ecg-extracted-alpha-v1.toml
+```
+The standardized dataset layout is dataset-scoped, for example `data/ecg-alpha-v1/raw`, `data/ecg-alpha-v1/cleaned`, `data/ecg-alpha-v1/preprocessed`, and the legacy local tensors under `data/ecg-old/preprocessed`.
 
 ## Running Experiments
 This project uses a modular execution system. You can switch between different prediction tasks (experiments) and neural network backbones (models) using command-line arguments.

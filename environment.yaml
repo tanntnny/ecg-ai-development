@@ -26,6 +26,12 @@ dependencies:
   - torchvision=0.*
   - lightning=2.*
   - torchmetrics=0.*
+  - numpy=1.*
+  - pandas=2.*
+  - scipy=1.*
+  - scikit-learn=1.*
+  - tqdm=4.*
+  - openpyxl=3.*
   - hydra-core=1.*
   - rich=13.*
   - pre-commit=3.*
@@ -42,4 +48,7 @@ dependencies:
   - pip:
       - hydra-optuna-sweeper
       - hydra-colorlog
+      - kaggle>=1.6.17
+      - opencv-python-headless>=4.8.0
       - rootutils
+      - tomli; python_version < "3.11"

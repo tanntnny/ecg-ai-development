@@ -13,6 +13,7 @@ from scipy.io import wavfile
 from src.pipeline import run_pipeline
 from src.pipeline.build_ecg_data_csv import _build_rows
 from src.pipeline.config import load_preset, merge_stage_config
+import src.pipeline.prepare_ecg_digitiser_data as prepare_module
 from src.pipeline.preprocess_ecg import run as run_preprocess_pipeline
 
 
@@ -292,3 +293,82 @@ def test_extract_ecg_writes_skip_manifest_when_points_missing(tmp_path: Path) ->
     skipped = json.loads(skipped_path.read_text(encoding="utf-8"))
     assert skipped["skipped_count"] == 1
     assert skipped["skipped_images"][0]["reason"] == "no_matching_points_csv"
+
+
+def test_prepare_pipeline_allows_manifest_without_ptbxl_plus_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_manifest = tmp_path / "source_manifest.json"
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    records_input_dir = tmp_path / "records500"
+    records_input_dir.mkdir()
+    ptbxl_database.write_text("ecg_id,strat_fold\n1,1\n", encoding="utf-8")
+    ptbxl_mapping.write_text("code,diagnostic,diagnostic_class\nNORM,1,NORM\n", encoding="utf-8")
+    source_manifest.write_text(
+        json.dumps(
+            {
+                "records_input_dir": str(records_input_dir.resolve()),
+                "ptbxl_database_file": str(ptbxl_database.resolve()),
+                "ptbxl_mapping_file": str(ptbxl_mapping.resolve()),
+                "sl_database_file": None,
+                "sl_mapping_file": None,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "ecg-image-generator").mkdir(parents=True)
+    work_dir = tmp_path / "outputs" / "prepare"
+    prepared_records_dir = work_dir / "records500_prepared"
+    generated_images_dir = work_dir / "records500_prepared_w_images"
+    dataset_output_dir = work_dir / "Dataset500_Signals"
+
+    observed: dict[str, object] = {}
+
+    def fake_prepare_ptbxl_records(**kwargs):
+        observed["sl_database_file"] = kwargs["sl_database_file"]
+        observed["sl_mapping_file"] = kwargs["sl_mapping_file"]
+        prepared_records_dir.mkdir(parents=True, exist_ok=True)
+        return {"record_count": 0}
+
+    def fake_run_command(*args, **kwargs):
+        generated_images_dir.mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def fake_attach_generated_images(**kwargs):
+        return {"record_count": 0}
+
+    def fake_densify_plotted_pixels(**kwargs):
+        return {"json_files_processed": 0}
+
+    def fake_create_nnunet_dataset(**kwargs):
+        dataset_output_dir.mkdir(parents=True, exist_ok=True)
+        return {"output_dir": str(dataset_output_dir), "num_training_images": 0}
+
+    monkeypatch.setattr(prepare_module, "prepare_ptbxl_records", fake_prepare_ptbxl_records)
+    monkeypatch.setattr(prepare_module, "run_command", fake_run_command)
+    monkeypatch.setattr(prepare_module, "attach_generated_images", fake_attach_generated_images)
+    monkeypatch.setattr(prepare_module, "densify_plotted_pixels", fake_densify_plotted_pixels)
+    monkeypatch.setattr(prepare_module, "create_nnunet_dataset", fake_create_nnunet_dataset)
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_manifest=str(source_manifest),
+            repo_dir=str(repo_dir),
+            work_dir=str(work_dir),
+            prepared_records_dir=str(prepared_records_dir),
+            generated_images_dir=str(generated_images_dir),
+            dataset_output_dir=str(dataset_output_dir),
+            generator_python="python3",
+        )
+    )
+
+    prepare_module.run(cfg)
+
+    assert observed["sl_database_file"] is None
+    assert observed["sl_mapping_file"] is None
+    assert (work_dir / "run_summary.json").is_file()

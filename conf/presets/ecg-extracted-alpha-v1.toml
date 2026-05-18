@@ -1,0 +1,150 @@
+name = "ecg-extracted-alpha-v1"
+
+[shared]
+save_folder = "data/ecg-alpha-v1"
+target_fs = 100
+target_length = 500
+bandpass_low_hz = 0.05
+bandpass_high_hz = 47.0
+bandpass_order = 101
+
+[extract_ecg]
+image_dir = "data/ecg-alpha-v1/raw/images"
+points_dir = "data/ecg-alpha-v1/raw/csv"
+output_dir = "outputs/extract_ecg_v1"
+max_iters = -1
+save_debug = false
+fallback_prefix_match = true
+sampling_rate = 500
+time_per_pixel = 0.04
+amplitude_per_pixel = 0.1
+points_reference_width = 1000
+points_reference_height = 600
+
+[extract_ecg.debug]
+pipeline_files = [
+  "01_raw_gray",
+  "02_aligned",
+  "03_crop_dense_20",
+  "04_crop_dense_20",
+  "05_crop_horizontal",
+  "06_crop_vertical_via_transpose",
+  "06b_suppress_dark_border_artifacts",
+  "07_threshold",
+  "08_viterbi_hint_paths",
+]
+
+[extract_ecg.outlier_filter]
+enabled = true
+mode = "neighbor_x_gap"
+k = 6.0
+min_points = 20
+max_remove_ratio = 0.15
+
+[extract_ecg.viterbi]
+hint_enabled = true
+max_jump = 200
+smooth_penalty = 0.5
+holding_penalty = 0.005
+holding_deadzone_px = 50
+ink_bonus = 30.0
+hint_weight = 35.0
+hint_flat_radius_px = 7
+hint_decay_px = 16.0
+x_margin_px = 6
+y_margin_px = 120
+
+[extract_ecg.viterbi.qrs_adaptive]
+enabled = true
+window_radius_px = 18
+min_peak_separation_px = 6
+enforce_one_pos_one_neg = true
+hint_flat_radius_expand_px = 20
+hint_expand_weight_scale = 1.0
+ink_bonus_scale = 3.0
+force_include_qrs_marks = true
+qrs_mark_y_tolerance_px = 1
+non_qrs_y_thin_enabled = true
+non_qrs_y_thin_kernel_px = 3
+non_qrs_y_thin_iterations = 1
+non_qrs_y_thin_min_fg_keep_ratio = 0.60
+non_qrs_y_thin_min_col_keep_ratio = 0.35
+non_qrs_y_thin_max_fallback_attempts = 2
+
+[extract_ecg.qrs]
+enabled = true
+smooth_window = 7
+curvature_weight = 1.2
+energy_percentile = 92.0
+min_distance_px = 100
+marker_radius = 3
+peak_search_radius_px = 8
+baseline_window_px = 31
+peak_polarity = "auto"
+
+[extract_ecg.dense_crop]
+step3_top_percent = 30
+step3_expand_px = 100
+step4_top_percent = 25
+step4_expand_px = 32
+trim_min_length_ratio = 0.7
+trim_min_retained_ratio = 0.9
+trim_density_preserve_ratio = 1.0
+trim_density_profile_blur_kernel = 31
+trim_expand_px = 24
+thin_rod_filter_enabled = true
+thin_rod_distance_thresh = 12.0
+thin_rod_recover_kernel = 3
+thin_rod_recover_iterations = 1
+
+[extract_ecg.bsearch]
+mode = "score_search"
+invert = true
+min_len_ratio = 0.60
+straight_eps = 1.5
+blur_ksize = 3
+max_iter = 12
+downscale_factor = 1.0
+use_dilation = true
+eval_dilation_kernel_size = 6
+eval_dilation_iterations = 2
+min_long_components = 3
+weight_bg = 0.65
+weight_curve = 0.4
+target_fg_ratio = 0.08
+coarse_step = 8
+score_ignore_left_ratio = 0.03
+score_ignore_right_ratio = 0.03
+score_ignore_top_ratio = 0.02
+score_ignore_bottom_ratio = 0.12
+
+[extract_ecg.bsearch.contrast_aware]
+enabled = true
+low_contrast = 0.30
+high_contrast = 0.55
+max_delta_threshold = 10
+policy = "balanced"
+
+[extract_ecg.artifact_filter]
+enabled = true
+dark_thresh = 40
+left_margin_ratio = 0.06
+right_margin_ratio = 0.02
+top_margin_ratio = 0.02
+bottom_margin_ratio = 0.10
+min_area = 1000
+max_width_ratio = 0.18
+max_height_ratio = 0.25
+min_fill_ratio = 0.35
+
+[build_ecg_data_csv]
+wav_path = "outputs/extract_ecg_v1/wavs"
+save_folder = "data/ecg-alpha-v1/cleaned"
+excel_path = "data/ecg-alpha-v1/raw/raw_sheet.xlsx"
+sheet = "final"
+id_column = "row.id"
+
+[preprocess_ecg]
+source_type = "wav_manifest"
+manifest_csv = "data/ecg-alpha-v1/cleaned/data.csv"
+output_dir = "data/ecg-alpha-v1/preprocessed"

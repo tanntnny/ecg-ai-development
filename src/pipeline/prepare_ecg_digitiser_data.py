@@ -71,6 +71,8 @@ def run(cfg: Any) -> None:
     resample_factor = int(getattr(pipeline_cfg, "resample_factor", 3))
     plotted_pixels_key = str(getattr(pipeline_cfg, "plotted_pixels_key", "dense_plotted_pixels"))
     no_split = bool(getattr(pipeline_cfg, "no_split", False))
+    raw_max_records = getattr(pipeline_cfg, "max_records", None)
+    max_records = int(raw_max_records) if raw_max_records not in (None, "") else None
 
     generator_cfg = getattr(pipeline_cfg, "generator", None)
     generator_args = [str(arg) for arg in getattr(generator_cfg, "args", [])] if generator_cfg is not None else []
@@ -93,6 +95,7 @@ def run(cfg: Any) -> None:
         ("Generated Images Dir", generated_images_dir),
         ("Dataset Output Dir", dataset_output_dir),
         ("Generator Python", generator_python),
+        ("Max Records", max_records if max_records is not None else "<all>"),
     ]:
         table.add_row(field, str(value))
     console.print(table)
@@ -106,13 +109,23 @@ def run(cfg: Any) -> None:
         "generator_command": None,
     }
 
+    def optional_manifest_path(key: str) -> Path | None:
+        raw_value = manifest.get(key)
+        if raw_value in (None, ""):
+            return None
+        return Path(str(raw_value))
+
+    sl_database_file = optional_manifest_path("sl_database_file")
+    sl_mapping_file = optional_manifest_path("sl_mapping_file")
+
     prep_info = prepare_ptbxl_records(
         input_folder=Path(manifest["records_input_dir"]),
         ptbxl_database_file=Path(manifest["ptbxl_database_file"]),
         ptbxl_mapping_file=Path(manifest["ptbxl_mapping_file"]),
-        sl_database_file=Path(manifest["sl_database_file"]),
-        sl_mapping_file=Path(manifest["sl_mapping_file"]),
+        sl_database_file=sl_database_file,
+        sl_mapping_file=sl_mapping_file,
         output_folder=prepared_records_dir,
+        max_records=max_records,
     )
     preparation_summary["prepare_ptbxl_records"] = prep_info
 

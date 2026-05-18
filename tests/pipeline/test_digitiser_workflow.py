@@ -74,6 +74,51 @@ def test_download_ecg_digitiser_data_writes_manifest(tmp_path: Path, monkeypatch
     assert manifest["download_summary"]["records_download"]["record_count"] == 1
 
 
+def test_download_ecg_digitiser_data_allows_ptbxl_only_manifest(tmp_path: Path, monkeypatch) -> None:
+    ptbxl_dir = tmp_path / "ptb-xl"
+    work_dir = tmp_path / "outputs"
+
+    def fake_download_file(url: str, target_path: Path, overwrite: bool) -> dict[str, object]:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_text(f"downloaded from {url}\n", encoding="utf-8")
+        return {"url": url, "target_path": str(target_path), "downloaded": True}
+
+    def fake_download_records(records_subdir: str, ptbxl_dir: Path, overwrite: bool) -> dict[str, object]:
+        record_dir = ptbxl_dir / records_subdir
+        record_dir.mkdir(parents=True, exist_ok=True)
+        return {
+            "dataset": "ptb-xl",
+            "dataset_version": "1.0.3",
+            "records_subdir": records_subdir,
+            "record_count": 1,
+            "records": [f"{records_subdir}/00000/00001_hr"],
+            "target_dir": str(ptbxl_dir),
+        }
+
+    monkeypatch.setattr(download_module, "_download_file", fake_download_file)
+    monkeypatch.setattr(download_module, "_download_records", fake_download_records)
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            ptbxl_dir=str(ptbxl_dir),
+            ptbxl_plus_dir="",
+            records_subdir="records500",
+            work_dir=str(work_dir),
+            download=True,
+            overwrite=False,
+        )
+    )
+
+    download_module.run(cfg)
+
+    manifest = json.loads((work_dir / "source_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["validated"] is True
+    assert manifest["ptbxl_plus_dir"] is None
+    assert manifest["sl_database_file"] is None
+    assert manifest["sl_mapping_file"] is None
+    assert len(manifest["download_summary"]["downloads"]) == 2
+
+
 def test_filter_record_index_keeps_only_requested_subdir() -> None:
     record_index = [
         "records100/00000/00001_lr",
@@ -171,6 +216,100 @@ def test_prepare_ptbxl_records_enriches_headers(tmp_path: Path) -> None:
     assert "# Age: 52" in header_text
     assert "# Sex: Male" in header_text
     assert "# Labels: NORM, PAC" in header_text
+
+
+def test_prepare_ptbxl_records_works_without_ptbxl_plus(tmp_path: Path) -> None:
+    input_dir = tmp_path / "records500" / "00000"
+    input_dir.mkdir(parents=True)
+    _write_sample_header(input_dir, "00001_hr")
+
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    pd.DataFrame(
+        [
+            {
+                "ecg_id": 1,
+                "recording_date": "2020-01-02 03:04:05",
+                "age": 52,
+                "sex": 0,
+                "height": 175,
+                "weight": 80,
+                "scp_codes": '{"MI": 100}',
+            }
+        ]
+    ).to_csv(ptbxl_database, index=False)
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    pd.DataFrame([{"code": "MI", "diagnostic": 1, "diagnostic_class": "MI"}]).set_index("code").to_csv(ptbxl_mapping)
+
+    output_dir = tmp_path / "prepared"
+    summary = prepare_ptbxl_records(
+        input_folder=tmp_path / "records500",
+        ptbxl_database_file=ptbxl_database,
+        ptbxl_mapping_file=ptbxl_mapping,
+        sl_database_file=None,
+        sl_mapping_file=None,
+        output_folder=output_dir,
+    )
+
+    header_text = (output_dir / "00000" / "00001_hr.hea").read_text(encoding="utf-8")
+    assert summary["record_count"] == 1
+    assert summary["available_record_count"] == 1
+    assert summary["used_ptbxl_plus"] is False
+    assert "# Labels: MI" in header_text
+
+
+def test_prepare_ptbxl_records_respects_max_records(tmp_path: Path) -> None:
+    input_dir = tmp_path / "records500" / "00000"
+    input_dir.mkdir(parents=True)
+    _write_sample_header(input_dir, "00001_hr")
+    _write_sample_header(input_dir, "00002_hr")
+
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    pd.DataFrame(
+        [
+            {
+                "ecg_id": 1,
+                "recording_date": "2020-01-02 03:04:05",
+                "age": 52,
+                "sex": 0,
+                "height": 175,
+                "weight": 80,
+                "scp_codes": '{"NORM": 100}',
+            },
+            {
+                "ecg_id": 2,
+                "recording_date": "2020-01-03 03:04:05",
+                "age": 61,
+                "sex": 1,
+                "height": 168,
+                "weight": 67,
+                "scp_codes": '{"MI": 100}',
+            },
+        ]
+    ).to_csv(ptbxl_database, index=False)
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    pd.DataFrame(
+        [
+            {"code": "NORM", "diagnostic": 1, "diagnostic_class": "NORM"},
+            {"code": "MI", "diagnostic": 1, "diagnostic_class": "MI"},
+        ]
+    ).set_index("code").to_csv(ptbxl_mapping)
+
+    output_dir = tmp_path / "prepared"
+    summary = prepare_ptbxl_records(
+        input_folder=tmp_path / "records500",
+        ptbxl_database_file=ptbxl_database,
+        ptbxl_mapping_file=ptbxl_mapping,
+        sl_database_file=None,
+        sl_mapping_file=None,
+        output_folder=output_dir,
+        max_records=1,
+    )
+
+    assert summary["available_record_count"] == 2
+    assert summary["record_count"] == 1
+    assert summary["max_records"] == 1
+    assert (output_dir / "00000" / "00001_hr.hea").is_file()
+    assert not (output_dir / "00000" / "00002_hr.hea").exists()
 
 
 def test_densify_plotted_pixels_adds_dense_key(tmp_path: Path) -> None:

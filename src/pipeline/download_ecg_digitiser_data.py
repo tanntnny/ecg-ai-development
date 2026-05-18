@@ -24,19 +24,33 @@ def _resolve_dir(raw_value: str, project_root: Path) -> Path:
     return path
 
 
+def _resolve_optional_dir(raw_value: Any, project_root: Path) -> Path | None:
+    if raw_value is None:
+        return None
+    text = str(raw_value).strip()
+    if not text:
+        return None
+    return _resolve_dir(text, project_root)
+
+
 def _required_paths(cfg: Any, project_root: Path) -> dict[str, Path]:
     ptbxl_dir = _resolve_dir(str(cfg.pipeline.ptbxl_dir), project_root)
-    ptbxl_plus_dir = _resolve_dir(str(cfg.pipeline.ptbxl_plus_dir), project_root)
+    ptbxl_plus_dir = _resolve_optional_dir(getattr(cfg.pipeline, "ptbxl_plus_dir", None), project_root)
     records_subdir = str(getattr(cfg.pipeline, "records_subdir", "records500"))
-    return {
+    required: dict[str, Path | None] = {
         "ptbxl_dir": ptbxl_dir,
         "ptbxl_plus_dir": ptbxl_plus_dir,
         "ptbxl_database_file": ptbxl_dir / "ptbxl_database.csv",
         "ptbxl_mapping_file": ptbxl_dir / "scp_statements.csv",
         "records_input_dir": ptbxl_dir / records_subdir,
-        "sl_database_file": ptbxl_plus_dir / "labels" / "12sl_statements.csv",
-        "sl_mapping_file": ptbxl_plus_dir / "labels" / "mapping" / "12slv23ToSNOMED.csv",
     }
+    if ptbxl_plus_dir is not None:
+        required["sl_database_file"] = ptbxl_plus_dir / "labels" / "12sl_statements.csv"
+        required["sl_mapping_file"] = ptbxl_plus_dir / "labels" / "mapping" / "12slv23ToSNOMED.csv"
+    else:
+        required["sl_database_file"] = None
+        required["sl_mapping_file"] = None
+    return required  # type: ignore[return-value]
 
 
 def _ptbxl_url(version: str, relative_path: str) -> str:
@@ -94,8 +108,8 @@ def _download_records(records_subdir: str, ptbxl_dir: Path, overwrite: bool) -> 
     }
 
 
-def _validate_required_paths(required: dict[str, Path]) -> dict[str, str]:
-    return {name: str(path) for name, path in required.items() if not path.exists()}
+def _validate_required_paths(required: dict[str, Path | None]) -> dict[str, str]:
+    return {name: str(path) for name, path in required.items() if path is not None and not path.exists()}
 
 
 def _print_table(console: Console, title: str, rows: list[tuple[str, Any]]) -> None:
@@ -123,7 +137,7 @@ def run(cfg: Any) -> None:
         "ECG Digitiser Data Download",
         [
             ("ptbxl_dir", required["ptbxl_dir"]),
-            ("ptbxl_plus_dir", required["ptbxl_plus_dir"]),
+            ("ptbxl_plus_dir", required["ptbxl_plus_dir"] or "<disabled>"),
             ("records_input_dir", required["records_input_dir"]),
             ("work_dir", work_dir),
             ("download", download_enabled),
@@ -140,7 +154,8 @@ def run(cfg: Any) -> None:
 
     if download_enabled:
         required["ptbxl_dir"].mkdir(parents=True, exist_ok=True)
-        required["ptbxl_plus_dir"].mkdir(parents=True, exist_ok=True)
+        if required["ptbxl_plus_dir"] is not None:
+            required["ptbxl_plus_dir"].mkdir(parents=True, exist_ok=True)
 
         download_summary["downloads"].append(
             _download_file(
@@ -156,20 +171,21 @@ def run(cfg: Any) -> None:
                 overwrite=overwrite,
             )
         )
-        download_summary["downloads"].append(
-            _download_file(
-                _ptbxl_plus_url(PTBXL_PLUS_VERSION, "labels/12sl_statements.csv"),
-                required["sl_database_file"],
-                overwrite=overwrite,
+        if required["sl_database_file"] is not None and required["sl_mapping_file"] is not None:
+            download_summary["downloads"].append(
+                _download_file(
+                    _ptbxl_plus_url(PTBXL_PLUS_VERSION, "labels/12sl_statements.csv"),
+                    required["sl_database_file"],
+                    overwrite=overwrite,
+                )
             )
-        )
-        download_summary["downloads"].append(
-            _download_file(
-                _ptbxl_plus_url(PTBXL_PLUS_VERSION, "labels/mapping/12slv23ToSNOMED.csv"),
-                required["sl_mapping_file"],
-                overwrite=overwrite,
+            download_summary["downloads"].append(
+                _download_file(
+                    _ptbxl_plus_url(PTBXL_PLUS_VERSION, "labels/mapping/12slv23ToSNOMED.csv"),
+                    required["sl_mapping_file"],
+                    overwrite=overwrite,
+                )
             )
-        )
         download_summary["records_download"] = _download_records(
             records_subdir=records_subdir,
             ptbxl_dir=required["ptbxl_dir"],
@@ -186,12 +202,12 @@ def run(cfg: Any) -> None:
     manifest = {
         "workflow": "ecg_digitiser_data",
         "ptbxl_dir": str(required["ptbxl_dir"]),
-        "ptbxl_plus_dir": str(required["ptbxl_plus_dir"]),
+        "ptbxl_plus_dir": str(required["ptbxl_plus_dir"]) if required["ptbxl_plus_dir"] is not None else None,
         "records_input_dir": str(required["records_input_dir"]),
         "ptbxl_database_file": str(required["ptbxl_database_file"]),
         "ptbxl_mapping_file": str(required["ptbxl_mapping_file"]),
-        "sl_database_file": str(required["sl_database_file"]),
-        "sl_mapping_file": str(required["sl_mapping_file"]),
+        "sl_database_file": str(required["sl_database_file"]) if required["sl_database_file"] is not None else None,
+        "sl_mapping_file": str(required["sl_mapping_file"]) if required["sl_mapping_file"] is not None else None,
         "work_dir": str(work_dir),
         "validated": True,
         "download_summary": download_summary,

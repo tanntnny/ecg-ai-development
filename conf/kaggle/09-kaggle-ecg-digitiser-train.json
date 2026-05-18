@@ -1,0 +1,31 @@
+{
+  "notebook_path": "notebooks/09-kaggle-ecg-digitiser-train.ipynb",
+  "bundle_dir": "build/kaggle/09-kaggle-ecg-digitiser-train",
+  "kernel": {
+    "owner": "tanntnny",
+    "slug": "ecg-digitiser-train-smoke",
+    "title": "ECG Digitiser nnU-Net Smoke Train",
+    "language": "python",
+    "kernel_type": "notebook",
+    "is_private": true,
+    "enable_gpu": true,
+    "enable_internet": true,
+    "dataset_sources": [
+      "khyeh0719/ptb-xl-dataset"
+    ],
+    "competition_sources": []
+  },
+  "runtime": {
+    "repo_url": "https://github.com/tanntnny/ecg-ai-development.git",
+    "repo_branch": "main",
+    "github_token_secret_name": "GITHUB_TOKEN",
+    "ecg_digitiser_repo_url": "https://github.com/felixkrones/ECG-Digitiser.git",
+    "ecg_digitiser_repo_branch": "main",
+    "ptbxl_mount_path": "/kaggle/input/datasets/khyeh0719/ptb-xl-dataset/ptb-xl-a-large-publicly-available-electrocardiography-dataset-1.0.1",
+    "prepare_preset_path": "conf/presets/ecg-digitiser-prepare-smoke.toml",
+    "train_preset_path": "conf/presets/ecg-digitiser-train-smoke.toml",
+    "run_prepare": true,
+    "run_train": true,
+    "archive_model_artifacts": true
+  }
+}

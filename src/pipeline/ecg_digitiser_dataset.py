@@ -78,9 +78,10 @@ def prepare_ptbxl_records(
     input_folder: Path,
     ptbxl_database_file: Path,
     ptbxl_mapping_file: Path,
-    sl_database_file: Path,
-    sl_mapping_file: Path,
+    sl_database_file: Path | None,
+    sl_mapping_file: Path | None,
     output_folder: Path,
+    max_records: int | None = None,
 ) -> dict[str, Any]:
     df_ptbxl_mapping = pd.read_csv(ptbxl_mapping_file, index_col=0)
     subclass_to_superclass = {
@@ -102,17 +103,31 @@ def prepare_ptbxl_records(
     df_ptbxl_database["scp_codes"] = df_ptbxl_database["scp_codes"].apply(ast.literal_eval)
     df_ptbxl_database["diagnostic_superclass"] = df_ptbxl_database["scp_codes"].apply(assign_superclass)
 
-    df_sl_database = pd.read_csv(sl_database_file, index_col="ecg_id")
-    df_sl_mapping = pd.read_csv(sl_mapping_file, index_col="StatementNumber")
+    has_sl_labels = (
+        sl_database_file is not None
+        and sl_mapping_file is not None
+        and sl_database_file.exists()
+        and sl_mapping_file.exists()
+    )
+    df_sl_database: pd.DataFrame | None = None
+    acute_mi_classes: set[str] = set()
+    if has_sl_labels:
+        df_sl_database = pd.read_csv(sl_database_file, index_col="ecg_id")
+        df_sl_mapping = pd.read_csv(sl_mapping_file, index_col="StatementNumber")
 
-    acute_mi_statements = {821, 822, 823, 827, 829, 902, 903, 904, 963, 964, 965, 966, 967, 968}
-    acute_mi_classes = {
-        str(df_sl_mapping.loc[statement]["Acronym"])
-        for statement in acute_mi_statements
-        if statement in df_sl_mapping.index
-    }
+        acute_mi_statements = {821, 822, 823, 827, 829, 902, 903, 904, 963, 964, 965, 966, 967, 968}
+        acute_mi_classes = {
+            str(df_sl_mapping.loc[statement]["Acronym"])
+            for statement in acute_mi_statements
+            if statement in df_sl_mapping.index
+        }
 
     records = find_records(input_folder)
+    available_record_count = len(records)
+    if max_records is not None:
+        if max_records <= 0:
+            raise ValueError(f"max_records must be positive when provided, got {max_records}.")
+        records = records[:max_records]
     copied_signal_files = 0
     for record in records:
         record_path = input_folder / f"{record}.hea"
@@ -136,15 +151,18 @@ def prepare_ptbxl_records(
         scp_code_dict = row["scp_codes"]
         scp_codes = [scp_code for scp_code, score in scp_code_dict.items() if score >= 0]
         superclasses = row["diagnostic_superclass"]
-        sl_codes = df_sl_database.loc[ecg_id]["statements"] if ecg_id in df_sl_database.index else []
+        sl_codes = df_sl_database.loc[ecg_id]["statements"] if df_sl_database is not None and ecg_id in df_sl_database.index else []
 
         labels: list[str] = []
         if "NORM" in superclasses:
             labels.append("NORM")
-        if any(code in sl_codes for code in acute_mi_classes):
+        has_acute_mi = bool(acute_mi_classes) and any(code in sl_codes for code in acute_mi_classes)
+        if has_acute_mi:
             labels.append("Acute MI")
-        if "MI" in superclasses and not any(code in sl_codes for code in acute_mi_classes):
+        if "MI" in superclasses and has_sl_labels and not has_acute_mi:
             labels.append("Old MI")
+        if "MI" in superclasses and not has_sl_labels:
+            labels.append("MI")
         if "STTC" in superclasses:
             labels.append("STTC")
         if "CD" in superclasses:
@@ -206,8 +224,11 @@ def prepare_ptbxl_records(
 
     return {
         "record_count": len(records),
+        "available_record_count": available_record_count,
+        "max_records": max_records,
         "output_dir": str(output_folder),
         "copied_signal_files": copied_signal_files,
+        "used_ptbxl_plus": has_sl_labels,
     }
 
 
