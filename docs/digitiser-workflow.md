@@ -10,6 +10,12 @@ Download and stage PTB-XL plus PTB-XL+ assets locally:
 bash scripts/download_ecg_digitiser_data.sh
 ```
 
+If PhysioNet or `wfdb` is flaky on the cluster, use the Kaggle-backed PTB-XL mirror instead:
+
+```bash
+bash scripts/download_ecg_digitiser_data_kaggle.sh
+```
+
 The wrapper defaults to `conf/presets/ecg-digitiser-download.toml` and writes:
 
 ```text
@@ -20,6 +26,7 @@ You can still call the Python entrypoint directly:
 
 ```bash
 python src/download_ecg_digitiser_data.py --preset conf/presets/ecg-digitiser-download.toml
+python src/download_ecg_digitiser_data_kaggle.py --preset conf/presets/ecg-digitiser-download.toml
 ```
 
 The same step is also available through the preset pipeline dispatcher:
@@ -61,6 +68,8 @@ python src/eval.py ecg_digitiser --preset conf/presets/ecg-digitiser-nnunet.toml
 ## Environment Assumptions
 
 - The download stage fetches PTB-XL metadata and `records500` from PhysioNet via `wfdb`, and fetches the required PTB-XL+ label CSVs via direct HTTPS URLs.
+- The Kaggle-backed downloader stages PTB-XL from `khyeh0719/ptb-xl-dataset` and still fetches PTB-XL+ label CSVs from PhysioNet.
+- The Kaggle-backed downloader requires either `KAGGLE_CONFIG_DIR` or `KAGGLE_USERNAME` plus `KAGGLE_KEY`.
 - The synthetic image generator may run in a different Python environment from this repo. Set `generator_python` in the prepare preset accordingly.
 - nnUNet CLIs must already be installed and on `PATH` for `train_digitiser.py`.
 - The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.

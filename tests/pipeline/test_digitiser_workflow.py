@@ -5,9 +5,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 from PIL import Image
 
 import src.pipeline.download_ecg_digitiser_data as download_module
+import src.pipeline.download_ecg_digitiser_data_kaggle as kaggle_download_module
 from src.pipeline.ecg_digitiser_dataset import (
     create_nnunet_dataset,
     densify_plotted_pixels,
@@ -173,6 +175,136 @@ def test_download_records_calls_wfdb_with_explicit_filtered_records(monkeypatch,
     assert summary["dataset_version"] == download_module.PTBXL_VERSION
     assert summary["records_subdir"] == "records500"
     assert summary["record_count"] == 2
+
+
+def _write_sample_ptbxl_dataset(dataset_root: Path, record_name: str = "00001_hr") -> None:
+    records_dir = dataset_root / "records500" / "00000"
+    records_dir.mkdir(parents=True, exist_ok=True)
+    _write_sample_header(records_dir, record_name)
+    (dataset_root / "ptbxl_database.csv").write_text("ecg_id,recording_date,age,sex,height,weight,scp_codes\n", encoding="utf-8")
+    (dataset_root / "scp_statements.csv").write_text("code,diagnostic,diagnostic_class\n", encoding="utf-8")
+
+
+def test_download_ecg_digitiser_data_kaggle_writes_manifest(tmp_path: Path, monkeypatch) -> None:
+    ptbxl_dir = tmp_path / "ptb-xl"
+    ptbxl_plus_dir = tmp_path / "ptb-xl-plus"
+    work_dir = tmp_path / "outputs"
+
+    def fake_download_file(url: str, target_path: Path, overwrite: bool) -> dict[str, object]:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_text(f"downloaded from {url}\n", encoding="utf-8")
+        return {"url": url, "target_path": str(target_path), "downloaded": True}
+
+    def fake_run(command: list[str], check: bool, env: dict[str, str]) -> None:
+        download_dir = Path(command[command.index("-p") + 1])
+        dataset_root = download_dir / kaggle_download_module.EXPECTED_DATASET_ROOT
+        _write_sample_ptbxl_dataset(dataset_root)
+
+    monkeypatch.setattr(kaggle_download_module.physio_download_module, "_download_file", fake_download_file)
+    monkeypatch.setattr(kaggle_download_module.shutil, "which", lambda name: "/usr/bin/kaggle")
+    monkeypatch.setattr(kaggle_download_module.subprocess, "run", fake_run)
+    monkeypatch.setenv("KAGGLE_CONFIG_DIR", str(tmp_path / "kaggle-config"))
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            ptbxl_dir=str(ptbxl_dir),
+            ptbxl_plus_dir=str(ptbxl_plus_dir),
+            records_subdir="records500",
+            work_dir=str(work_dir),
+            download=True,
+            overwrite=False,
+        )
+    )
+
+    kaggle_download_module.run(cfg)
+
+    manifest = json.loads((work_dir / "source_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["validated"] is True
+    assert manifest["records_input_dir"] == str((ptbxl_dir / "records500").resolve())
+    assert manifest["download_summary"]["source"] == "kaggle"
+    assert manifest["download_summary"]["records_download"]["record_count"] == 1
+    assert (ptbxl_dir / "records500" / "00000" / "00001_hr.dat").is_file()
+
+
+def test_download_ecg_digitiser_data_kaggle_creates_temp_config_from_env(tmp_path: Path, monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run(command: list[str], check: bool, env: dict[str, str]) -> None:
+        config_dir = Path(env["KAGGLE_CONFIG_DIR"])
+        captured["config"] = json.loads((config_dir / "kaggle.json").read_text(encoding="utf-8"))
+        download_dir = Path(command[command.index("-p") + 1])
+        dataset_root = download_dir / kaggle_download_module.EXPECTED_DATASET_ROOT
+        _write_sample_ptbxl_dataset(dataset_root)
+
+    monkeypatch.setattr(kaggle_download_module.shutil, "which", lambda name: "/usr/bin/kaggle")
+    monkeypatch.setattr(kaggle_download_module.subprocess, "run", fake_run)
+    monkeypatch.delenv("KAGGLE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("KAGGLE_USERNAME", "demo-user")
+    monkeypatch.setenv("KAGGLE_KEY", "demo-key")
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            ptbxl_dir=str(tmp_path / "ptb-xl"),
+            ptbxl_plus_dir="",
+            records_subdir="records500",
+            work_dir=str(tmp_path / "outputs"),
+            download=True,
+            overwrite=False,
+        )
+    )
+
+    kaggle_download_module.run(cfg)
+
+    assert captured["config"] == {"username": "demo-user", "key": "demo-key"}
+
+
+def test_download_ecg_digitiser_data_kaggle_reuses_existing_layout(tmp_path: Path, monkeypatch) -> None:
+    ptbxl_dir = tmp_path / "ptb-xl"
+    _write_sample_ptbxl_dataset(ptbxl_dir)
+
+    def fail_run(command: list[str], check: bool, env: dict[str, str]) -> None:
+        raise AssertionError("Kaggle CLI should not run when reusing an existing layout.")
+
+    monkeypatch.setattr(kaggle_download_module.shutil, "which", lambda name: "/usr/bin/kaggle")
+    monkeypatch.setattr(kaggle_download_module.subprocess, "run", fail_run)
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            ptbxl_dir=str(ptbxl_dir),
+            ptbxl_plus_dir="",
+            records_subdir="records500",
+            work_dir=str(tmp_path / "outputs"),
+            download=True,
+            overwrite=False,
+        )
+    )
+
+    kaggle_download_module.run(cfg)
+
+    manifest = json.loads((tmp_path / "outputs" / "source_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["download_summary"]["records_download"]["downloaded"] is False
+    assert manifest["download_summary"]["records_download"]["reused_existing"] is True
+
+
+def test_download_ecg_digitiser_data_kaggle_requires_auth(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(kaggle_download_module.shutil, "which", lambda name: "/usr/bin/kaggle")
+    monkeypatch.delenv("KAGGLE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("KAGGLE_USERNAME", raising=False)
+    monkeypatch.delenv("KAGGLE_KEY", raising=False)
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            ptbxl_dir=str(tmp_path / "ptb-xl"),
+            ptbxl_plus_dir="",
+            records_subdir="records500",
+            work_dir=str(tmp_path / "outputs"),
+            download=True,
+            overwrite=False,
+        )
+    )
+
+    with pytest.raises(kaggle_download_module.KaggleDownloadError, match="Kaggle credentials are not configured"):
+        kaggle_download_module.run(cfg)
 
 
 def test_prepare_ptbxl_records_enriches_headers(tmp_path: Path) -> None:

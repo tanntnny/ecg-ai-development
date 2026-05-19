@@ -176,6 +176,29 @@ def _print_table(console: Console, title: str, rows: list[tuple[str, Any]]) -> N
     console.print(table)
 
 
+def _build_manifest(required: dict[str, Path | None], work_dir: Path, download_summary: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "workflow": "ecg_digitiser_data",
+        "ptbxl_dir": str(required["ptbxl_dir"]),
+        "ptbxl_plus_dir": str(required["ptbxl_plus_dir"]) if required["ptbxl_plus_dir"] is not None else None,
+        "records_input_dir": str(required["records_input_dir"]),
+        "ptbxl_database_file": str(required["ptbxl_database_file"]),
+        "ptbxl_mapping_file": str(required["ptbxl_mapping_file"]),
+        "sl_database_file": str(required["sl_database_file"]) if required["sl_database_file"] is not None else None,
+        "sl_mapping_file": str(required["sl_mapping_file"]) if required["sl_mapping_file"] is not None else None,
+        "work_dir": str(work_dir),
+        "validated": True,
+        "download_summary": download_summary,
+    }
+
+
+def _write_manifest(required: dict[str, Path | None], work_dir: Path, download_summary: dict[str, Any]) -> Path:
+    manifest = _build_manifest(required, work_dir, download_summary)
+    manifest_path = work_dir / "source_manifest.json"
+    write_json(manifest_path, manifest)
+    return manifest_path
+
+
 def run(cfg: Any) -> None:
     console = Console()
     project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
@@ -254,19 +277,5 @@ def run(cfg: Any) -> None:
             + "\n".join(f"- {name}: {path}" for name, path in missing.items())
         )
 
-    manifest = {
-        "workflow": "ecg_digitiser_data",
-        "ptbxl_dir": str(required["ptbxl_dir"]),
-        "ptbxl_plus_dir": str(required["ptbxl_plus_dir"]) if required["ptbxl_plus_dir"] is not None else None,
-        "records_input_dir": str(required["records_input_dir"]),
-        "ptbxl_database_file": str(required["ptbxl_database_file"]),
-        "ptbxl_mapping_file": str(required["ptbxl_mapping_file"]),
-        "sl_database_file": str(required["sl_database_file"]) if required["sl_database_file"] is not None else None,
-        "sl_mapping_file": str(required["sl_mapping_file"]) if required["sl_mapping_file"] is not None else None,
-        "work_dir": str(work_dir),
-        "validated": True,
-        "download_summary": download_summary,
-    }
-    manifest_path = work_dir / "source_manifest.json"
-    write_json(manifest_path, manifest)
+    manifest_path = _write_manifest(required, work_dir, download_summary)
     console.print(f"[green]Prepared ECG digitiser source data.[/green] Manifest: {manifest_path}")
