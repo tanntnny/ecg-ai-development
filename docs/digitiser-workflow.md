@@ -36,7 +36,8 @@ Before running the digitiser prepare stage on a fresh environment, install the u
 bash scripts/install_project_requirements.sh
 ```
 
-The default prepare preset uses `--fully_random`, which can trigger handwritten-text augmentation inside the upstream generator. Install the SciSpaCy model in the same environment before submitting the prepare job:
+The default prepare preset is the fast bulk-generation path and does not require the SciSpaCy handwriting model.
+Only install `en_core_sci_sm` if you create a custom preset that enables `--fully_random` or `--hw_text`:
 
 ```bash
 PYTHON_BIN=python INSTALL_ROOT_REQUIREMENTS=1 INSTALL_DIGITISER_REQUIREMENTS=1 INSTALL_SCISPACY_MODEL=1 bash scripts/install_project_requirements.sh
@@ -60,7 +61,7 @@ PYTHON_BIN=python bash scripts/check_ecg_digitiser_prepare_env.sh
 This helper is non-mutating. It checks:
 
 - the tracked `external/ECG-Digitiser/ecg-image-generator` checkout exists
-- the configured `generator_python` can satisfy the SciSpaCy requirement when `--fully_random` or `--hw_text` is enabled
+- the configured `generator_python` can satisfy the SciSpaCy requirement when a custom preset enables `--fully_random` or `--hw_text`
 
 If it fails, fix the environment first rather than resubmitting the prepare job.
 
@@ -90,7 +91,7 @@ sbatch scripts/batch/prepare_ecg_digitiser_data.sh
 ```
 
 These `sbatch` entrypoints must keep `#!/usr/bin/env bash` as the first line or Slurm will reject them before submission.
-The prepare batch wrapper runs the same preflight helper automatically and exits before the expensive generator stage if the SciSpaCy model or upstream checkout is missing.
+The prepare batch wrapper runs the same preflight helper automatically and exits before the expensive generator stage if the upstream checkout is missing or if a handwriting-enabled custom preset lacks the SciSpaCy model.
 
 Train the segmentation model with nnUNet:
 
@@ -133,7 +134,7 @@ python tools/dev.py logs latest
 - The Kaggle-backed downloader stages PTB-XL from `khyeh0719/ptb-xl-dataset` and still fetches PTB-XL+ label CSVs from PhysioNet.
 - The Kaggle-backed downloader requires either `KAGGLE_CONFIG_DIR` or `KAGGLE_USERNAME` plus `KAGGLE_KEY`.
 - The synthetic image generator may run in a different Python environment from this repo. Set `generator_python` in the prepare preset accordingly.
-- The default prepare preset includes `--fully_random`, which means handwritten text may be enabled even without `--hw_text`; that path requires the SciSpaCy model `en_core_sci_sm`.
+- The default prepare preset is the fast training-scale path and does not use handwriting augmentation. Custom presets that enable `--fully_random` or `--hw_text` require the SciSpaCy model `en_core_sci_sm`.
 - `external/ECG-Digitiser` is a tracked git submodule. Fresh checkouts must run `git submodule update --init --recursive` before the prepare/train workflows.
 - nnUNet CLIs must already be installed and on `PATH` for `train_digitiser.py`.
 - The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.

@@ -31,7 +31,8 @@ INSTALL_SCISPACY_MODEL=1 bash scripts/install_project_requirements.sh
 PYTHON_BIN=python ENABLE_CONDA=1 CONDA_ENV=ai-env bash scripts/install_project_requirements.sh
 ```
 
-If your ECG-Digitiser prepare preset uses `--fully_random` or `--hw_text`, verify the same interpreter is ready before submitting the job:
+The default ECG-Digitiser prepare preset does not require the SciSpaCy handwriting model.
+If you create a custom prepare preset that uses `--fully_random` or `--hw_text`, verify the same interpreter is ready before submitting the job:
 
 ```bash
 PYTHON_BIN=python bash scripts/check_ecg_digitiser_prepare_env.sh

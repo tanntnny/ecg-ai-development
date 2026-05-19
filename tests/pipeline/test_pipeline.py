@@ -506,6 +506,18 @@ def test_prepare_pipeline_adds_parallel_generator_flags_from_env(
     assert "64" in command
 
 
+def test_default_prepare_preset_does_not_require_scispacy() -> None:
+    project_root = Path(__file__).resolve().parents[2]
+    preset_path = project_root / "conf" / "presets" / "ecg-digitiser-prepare.toml"
+
+    preset = load_preset(preset_path)
+    preset["_path"] = str(preset_path)
+    cfg = merge_stage_config(preset, "prepare_ecg_digitiser_data")
+    generator_args = [str(arg) for arg in cfg["generator"]["args"]]
+
+    assert prepare_module.generator_args_require_scispacy(generator_args) is False
+
+
 def test_generator_args_require_scispacy_for_fully_random_and_hw_text() -> None:
     assert prepare_module.generator_args_require_scispacy(["--fully_random"]) is True
     assert prepare_module.generator_args_require_scispacy(["--hw_text"]) is True

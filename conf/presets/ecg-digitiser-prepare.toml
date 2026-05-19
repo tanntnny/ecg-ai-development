@@ -21,7 +21,6 @@ args = [
   "--lead_bbox",
   "--random_print_header", "0.7",
   "--calibration_pulse", "0.6",
-  "--fully_random",
   "-rot", "5",
   "--num_images_per_ecg", "4",
   "--random_bw", "0.1",
