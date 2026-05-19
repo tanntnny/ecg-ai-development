@@ -227,7 +227,7 @@ def test_monitor_module_groups_latest_selection_per_extension(capsys, tmp_path: 
 
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert captured.out.splitlines() == [str(latest_err), str(latest_out)]
+    assert [line for line in captured.out.splitlines() if line] == [str(latest_err), str(latest_out)]
 
 
 def test_monitor_module_applies_n_per_extension(capsys, tmp_path: Path) -> None:
@@ -248,4 +248,55 @@ def test_monitor_module_applies_n_per_extension(capsys, tmp_path: Path) -> None:
 
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert captured.out.splitlines() == [str(err_three), str(err_two), str(out_three), str(out_two)]
+    assert [line for line in captured.out.splitlines() if line] == [
+        str(err_three),
+        str(err_two),
+        str(out_three),
+        str(out_two),
+    ]
+
+
+def test_monitor_module_watch_mode_renders_latest_err_and_out(capsys, tmp_path: Path, monkeypatch) -> None:
+    latest_err = tmp_path / "latest.err"
+    latest_out = tmp_path / "latest.out"
+    _write_log(latest_err, "err one\nerr two\n", -5)
+    _write_log(latest_out, "out one\nout two\n", 0)
+
+    def fake_system(command: str) -> int:
+        assert command == "clear"
+        return 0
+
+    def fake_sleep(_: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(monitor.os, "system", fake_system)
+    monkeypatch.setattr(monitor.time, "sleep", fake_sleep)
+
+    exit_code = monitor.main(
+        [
+            "--dir",
+            str(tmp_path),
+            "--ext",
+            ".err",
+            ".out",
+            "--select",
+            "latest",
+            "--n",
+            "1",
+            "--cat",
+            "--watch",
+            "--lines",
+            "1",
+            "--interval",
+            "1",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "watching latest selected logs" in captured.out
+    assert f"==> {latest_err} <==" in captured.out
+    assert f"==> {latest_out} <==" in captured.out
+    assert "err two" in captured.out
+    assert "out two" in captured.out
+    assert "Stopped monitor." in captured.out

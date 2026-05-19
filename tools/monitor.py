@@ -5,14 +5,18 @@ Examples:
     python -m tools.monitor --lines 50 --interval 10
     python -m tools.monitor --dir logs --lines 100
     python -m tools.monitor --ext .err .out --select latest --n 1 --cat
+    python -m tools.monitor --ext .err .out --select latest --n 1 --cat --watch
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections import OrderedDict
+from datetime import datetime
 from pathlib import Path
+import time
 
 from tools import logs
 
@@ -46,6 +50,63 @@ def _select_latest_files(log_dir: Path, exts: list[str] | None, n: int) -> list[
     return selected
 
 
+def _render_selected_files(
+    selected: list[logs.LogFile],
+    *,
+    cat: bool,
+    max_char: int | None,
+    tail_lines: int | None = None,
+) -> str:
+    if not selected:
+        return ""
+
+    sections: list[str] = []
+    for item in selected:
+        if not cat:
+            sections.append(str(item.path))
+            continue
+
+        lines = item.path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if tail_lines is not None and tail_lines > 0:
+            lines = lines[-tail_lines:]
+        if max_char is not None and max_char > 0:
+            lines = [line[:max_char] for line in lines]
+
+        if len(selected) > 1:
+            body = "\n".join(lines)
+            sections.append(f"==> {item.path} <==\n{body}" if body else f"==> {item.path} <==")
+        else:
+            sections.append("\n".join(lines))
+
+    return "\n\n".join(section for section in sections if section or cat)
+
+
+def _watch_selected_files(args: argparse.Namespace, log_dir: Path) -> int:
+    try:
+        while True:
+            selected = _select_latest_files(log_dir, args.ext, args.n)
+            os.system("clear")
+            print(
+                f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] "
+                f"watching latest selected logs in {log_dir}"
+            )
+            if not selected:
+                print(f"No files found in {log_dir}")
+            else:
+                rendered = _render_selected_files(
+                    selected,
+                    cat=args.cat,
+                    max_char=args.max_char,
+                    tail_lines=args.lines,
+                )
+                if rendered:
+                    print(rendered)
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        print("\nStopped monitor.")
+        return 0
+
+
 def _print_selected_files(args: argparse.Namespace) -> int:
     log_dir = Path(args.dir)
     if not log_dir.exists() or not log_dir.is_dir():
@@ -56,27 +117,15 @@ def _print_selected_files(args: argparse.Namespace) -> int:
         print("Error: --n must be greater than 0", file=sys.stderr)
         return 2
 
+    if args.watch:
+        return _watch_selected_files(args, log_dir)
+
     files = _select_latest_files(log_dir, args.ext, args.n)
     if not files:
         print(f"No files found in {log_dir}")
         return 0
 
-    selected = files
-    if not args.cat:
-        for item in selected:
-            print(item.path)
-        return 0
-
-    for index, item in enumerate(selected):
-        if len(selected) > 1:
-            print(f"==> {item.path} <==")
-        for line in item.path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if args.max_char is not None and args.max_char > 0:
-                print(line[: args.max_char])
-            else:
-                print(line)
-        if len(selected) > 1 and index != len(selected) - 1:
-            print()
+    print(_render_selected_files(files, cat=args.cat, max_char=args.max_char))
     return 0
 
 
@@ -92,6 +141,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--n", type=int, default=1, help="number of files to return for selection mode")
     parser.add_argument("--max-char", type=int, default=None, help="truncate printed lines to this many characters")
     parser.add_argument("--cat", action="store_true", help="print contents of selected files instead of file paths")
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="recurrently refresh selected files in Python instead of using shell watch",
+    )
     return parser
 
 
