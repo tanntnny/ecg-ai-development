@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import tools.logs as logs
+import tools.monitor as monitor
 
 
 def _write_log(path: Path, content: str, mtime_offset_sec: float) -> None:
@@ -148,3 +151,31 @@ def test_command_monitor_switches_to_newer_out_file(capsys, tmp_path: Path, monk
     assert f"[ERR] following {old_err}" in captured.out
     assert f"[OUT] switching to {new_out}" in captured.out
     assert "Stopped monitor." in captured.out
+
+
+def test_monitor_module_help_runs() -> None:
+    completed = subprocess.run(
+        [sys.executable, "-m", "tools.monitor", "-h"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert "latest modified .out and .err files" in completed.stdout
+
+
+def test_monitor_module_delegates_to_logs(monkeypatch, tmp_path: Path) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_command_monitor(args) -> int:
+        captured["dir"] = args.dir
+        captured["lines"] = args.lines
+        captured["interval"] = args.interval
+        return 0
+
+    monkeypatch.setattr(monitor.logs, "command_monitor", fake_command_monitor)
+
+    exit_code = monitor.main(["--dir", str(tmp_path), "--lines", "25", "--interval", "3"])
+
+    assert exit_code == 0
+    assert captured == {"dir": str(tmp_path), "lines": 25, "interval": 3.0}
