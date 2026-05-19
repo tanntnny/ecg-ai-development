@@ -1,0 +1,4 @@
+[submodule "external/ECG-Digitiser"]
+	path = external/ECG-Digitiser
+	url = https://github.com/felixkrones/ECG-Digitiser.git
+	branch = main

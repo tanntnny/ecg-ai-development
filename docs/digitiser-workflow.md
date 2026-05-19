@@ -2,6 +2,20 @@
 
 This repository can now orchestrate the `external/ECG-Digitiser` training path with repo-native preset entrypoints.
 
+## Fresh Checkout Setup
+
+Before running the digitiser prepare/train flow on a new clone, initialize the tracked upstream checkout:
+
+```bash
+git submodule update --init --recursive
+```
+
+Confirm the generator path exists before you submit the Slurm prepare job:
+
+```bash
+test -d external/ECG-Digitiser/ecg-image-generator
+```
+
 ## Commands
 
 Download and stage PTB-XL plus PTB-XL+ assets locally:
@@ -67,12 +81,22 @@ Run digitization inference with the trained model:
 python src/eval.py ecg_digitiser --preset conf/presets/ecg-digitiser-nnunet.toml
 ```
 
+Inspect recent Slurm and local logs with the same helper surface used in the sibling `development` repo:
+
+```bash
+python tools/logs.py latest
+python tools/logs.py tail --lines 100
+python tools/logs.py monitor --lines 50 --interval 10
+python tools/dev.py logs latest
+```
+
 ## Environment Assumptions
 
 - The download stage fetches PTB-XL metadata and `records500` from PhysioNet via `wfdb`, and fetches the required PTB-XL+ label CSVs via direct HTTPS URLs.
 - The Kaggle-backed downloader stages PTB-XL from `khyeh0719/ptb-xl-dataset` and still fetches PTB-XL+ label CSVs from PhysioNet.
 - The Kaggle-backed downloader requires either `KAGGLE_CONFIG_DIR` or `KAGGLE_USERNAME` plus `KAGGLE_KEY`.
 - The synthetic image generator may run in a different Python environment from this repo. Set `generator_python` in the prepare preset accordingly.
+- `external/ECG-Digitiser` is a tracked git submodule. Fresh checkouts must run `git submodule update --init --recursive` before the prepare/train workflows.
 - nnUNet CLIs must already be installed and on `PATH` for `train_digitiser.py`.
 - The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.
 - `conf/presets/ecg-digitiser-train.toml` now defaults to `device = "cuda"` for the GPU batch job.

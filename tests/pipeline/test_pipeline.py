@@ -372,3 +372,44 @@ def test_prepare_pipeline_allows_manifest_without_ptbxl_plus_files(
     assert observed["sl_database_file"] is None
     assert observed["sl_mapping_file"] is None
     assert (work_dir / "run_summary.json").is_file()
+
+
+def test_prepare_pipeline_missing_generator_dir_reports_submodule_remediation(tmp_path: Path) -> None:
+    source_manifest = tmp_path / "source_manifest.json"
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    records_input_dir = tmp_path / "records500"
+    records_input_dir.mkdir()
+    ptbxl_database.write_text("ecg_id,strat_fold\n1,1\n", encoding="utf-8")
+    ptbxl_mapping.write_text("code,diagnostic,diagnostic_class\nNORM,1,NORM\n", encoding="utf-8")
+    source_manifest.write_text(
+        json.dumps(
+            {
+                "records_input_dir": str(records_input_dir.resolve()),
+                "ptbxl_database_file": str(ptbxl_database.resolve()),
+                "ptbxl_mapping_file": str(ptbxl_mapping.resolve()),
+                "sl_database_file": None,
+                "sl_mapping_file": None,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    repo_dir.mkdir(parents=True)
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_manifest=str(source_manifest),
+            repo_dir=str(repo_dir),
+            work_dir=str(tmp_path / "outputs" / "prepare"),
+        )
+    )
+
+    with pytest.raises(FileNotFoundError, match="git submodule update --init --recursive") as excinfo:
+        prepare_module.run(cfg)
+
+    message = str(excinfo.value)
+    assert str(repo_dir / "ecg-image-generator") in message
+    assert "https://github.com/felixkrones/ECG-Digitiser.git" in message

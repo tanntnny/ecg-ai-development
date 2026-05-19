@@ -25,6 +25,17 @@ fi
 : "${ENABLE_CONDA:=1}"
 : "${CONDA_ENV:=ai-env}"
 
+GENERATOR_DIR="$REPO_ROOT/external/ECG-Digitiser/ecg-image-generator"
+if [[ ! -d "$GENERATOR_DIR" ]]; then
+  cat >&2 <<EOF
+Missing ECG-Digitiser generator directory: $GENERATOR_DIR
+Initialize the tracked submodule before submitting or rerunning this job:
+git submodule update --init --recursive
+If submodules are unavailable, manually clone https://github.com/felixkrones/ECG-Digitiser.git into $REPO_ROOT/external/ECG-Digitiser
+EOF
+  exit 1
+fi
+
 source "$REPO_ROOT/scripts/slurm/common.sh"
 source "$REPO_ROOT/scripts/slurm/hf.sh"
 

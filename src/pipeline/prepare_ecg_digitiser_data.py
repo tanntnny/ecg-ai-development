@@ -43,6 +43,21 @@ def build_generator_command(
     ]
 
 
+def build_missing_generator_dir_message(repo_dir: Path, generator_dir: Path) -> str:
+    return "\n".join(
+        [
+            f"Generator directory not found: {generator_dir}",
+            f"Expected ECG-Digitiser checkout at: {repo_dir}",
+            "Initialize the tracked submodule before running this pipeline:",
+            "git submodule update --init --recursive",
+            (
+                "If submodules are unavailable, manually clone "
+                "https://github.com/felixkrones/ECG-Digitiser.git into the repo_dir path."
+            ),
+        ]
+    )
+
+
 def run(cfg: Any) -> None:
     console = Console()
     project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
@@ -58,7 +73,7 @@ def run(cfg: Any) -> None:
         raise RuntimeError("repo_dir is required.")
     generator_dir = repo_dir / "ecg-image-generator"
     if not generator_dir.is_dir():
-        raise FileNotFoundError(f"Generator directory not found: {generator_dir}")
+        raise FileNotFoundError(build_missing_generator_dir_message(repo_dir, generator_dir))
 
     work_dir = normalize_path(getattr(pipeline_cfg, "work_dir", "outputs/ecg-digitiser-prepare"), project_root)
     if work_dir is None:

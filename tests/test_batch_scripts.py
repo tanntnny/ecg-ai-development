@@ -25,3 +25,20 @@ def test_slurm_batch_scripts_have_sbatch_directives() -> None:
 def test_batch_scripts_pass_bash_syntax_check() -> None:
     for script_path in sorted(BATCH_DIR.glob("*.sh")):
         subprocess.run(["bash", "-n", str(script_path)], check=True)
+
+
+def test_prepare_batch_script_checks_for_generator_dir() -> None:
+    script_path = BATCH_DIR / "prepare_ecg_digitiser_data.sh"
+    script_text = script_path.read_text(encoding="utf-8")
+
+    assert "external/ECG-Digitiser/ecg-image-generator" in script_text
+    assert "git submodule update --init --recursive" in script_text
+
+
+def test_gitmodules_tracks_ecg_digitiser_submodule() -> None:
+    gitmodules_path = PROJECT_ROOT / ".gitmodules"
+    gitmodules_text = gitmodules_path.read_text(encoding="utf-8")
+
+    assert '[submodule "external/ECG-Digitiser"]' in gitmodules_text
+    assert "path = external/ECG-Digitiser" in gitmodules_text
+    assert "url = https://github.com/felixkrones/ECG-Digitiser.git" in gitmodules_text
