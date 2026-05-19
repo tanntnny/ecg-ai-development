@@ -31,6 +31,13 @@ INSTALL_SCISPACY_MODEL=1 bash scripts/install_project_requirements.sh
 PYTHON_BIN=python ENABLE_CONDA=1 CONDA_ENV=ai-env bash scripts/install_project_requirements.sh
 ```
 
+If your ECG-Digitiser prepare preset uses `--fully_random` or `--hw_text`, verify the same interpreter is ready before submitting the job:
+
+```bash
+PYTHON_BIN=python bash scripts/check_ecg_digitiser_prepare_env.sh
+python -c "import spacy; spacy.load('en_core_sci_sm'); print('OK')"
+```
+
 ## Option 2: Conda
 
 `environment.yaml` is the more opinionated environment definition and pins the project around Python 3.10, PyTorch 2.x, Lightning 2.x, and the ECG preprocessing dependencies.

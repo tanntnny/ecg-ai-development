@@ -12,3 +12,10 @@ def test_install_project_requirements_script_has_shebang_and_passes_bash_n() -> 
     first_line = script_path.read_text(encoding="utf-8").splitlines()[0]
     assert first_line == "#!/usr/bin/env bash"
     subprocess.run(["bash", "-n", str(script_path)], check=True)
+
+
+def test_check_prepare_env_script_has_shebang_and_passes_bash_n() -> None:
+    script_path = PROJECT_ROOT / "scripts" / "check_ecg_digitiser_prepare_env.sh"
+    first_line = script_path.read_text(encoding="utf-8").splitlines()[0]
+    assert first_line == "#!/usr/bin/env bash"
+    subprocess.run(["bash", "-n", str(script_path)], check=True)

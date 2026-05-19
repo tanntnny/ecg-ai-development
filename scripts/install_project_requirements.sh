@@ -49,3 +49,9 @@ echo
 echo "Installed Python dependencies for this project."
 echo "Recommended verification:"
 echo "  $PYTHON_BIN -m pytest tests/test_configs.py -q"
+if [[ "$INSTALL_SCISPACY_MODEL" == "1" ]]; then
+  echo "  $PYTHON_BIN -c \"import spacy; spacy.load('en_core_sci_sm'); print('OK')\""
+  echo
+  echo "Use the same Python interpreter for prepare preflight:"
+  echo "  PYTHON_BIN=$PYTHON_BIN bash scripts/check_ecg_digitiser_prepare_env.sh"
+fi

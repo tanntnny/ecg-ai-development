@@ -43,6 +43,27 @@ PYTHON_BIN=python INSTALL_ROOT_REQUIREMENTS=1 INSTALL_DIGITISER_REQUIREMENTS=1 I
 python -c "import spacy; spacy.load('en_core_sci_sm'); print('OK')"
 ```
 
+## Prepare Preflight
+
+Validate the active prepare preset before you submit the Slurm job:
+
+```bash
+python src/check_ecg_digitiser_prepare_env.py --preset conf/presets/ecg-digitiser-prepare.toml
+```
+
+If you want the helper to activate the same shell/module flow as the batch scripts, use:
+
+```bash
+PYTHON_BIN=python bash scripts/check_ecg_digitiser_prepare_env.sh
+```
+
+This helper is non-mutating. It checks:
+
+- the tracked `external/ECG-Digitiser/ecg-image-generator` checkout exists
+- the configured `generator_python` can satisfy the SciSpaCy requirement when `--fully_random` or `--hw_text` is enabled
+
+If it fails, fix the environment first rather than resubmitting the prepare job.
+
 The wrapper defaults to `conf/presets/ecg-digitiser-download.toml` and writes:
 
 ```text
@@ -69,6 +90,7 @@ sbatch scripts/batch/prepare_ecg_digitiser_data.sh
 ```
 
 These `sbatch` entrypoints must keep `#!/usr/bin/env bash` as the first line or Slurm will reject them before submission.
+The prepare batch wrapper runs the same preflight helper automatically and exits before the expensive generator stage if the SciSpaCy model or upstream checkout is missing.
 
 Train the segmentation model with nnUNet:
 
