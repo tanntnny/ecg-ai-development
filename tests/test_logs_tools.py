@@ -179,3 +179,29 @@ def test_monitor_module_delegates_to_logs(monkeypatch, tmp_path: Path) -> None:
 
     assert exit_code == 0
     assert captured == {"dir": str(tmp_path), "lines": 25, "interval": 3.0}
+
+
+def test_monitor_module_supports_legacy_cat_alias_shape(capsys, tmp_path: Path) -> None:
+    older = tmp_path / "older.err"
+    newer = tmp_path / "newer.out"
+    _write_log(older, "older line\n", -10)
+    _write_log(newer, "abcdefghijklmnopqrstuvwxyz\n", 0)
+
+    exit_code = monitor.main(
+        ["--dir", str(tmp_path), "--ext", ".err", ".out", "--select", "latest", "--n", "1", "--max-char", "5", "--cat"]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert captured.out.splitlines() == ["abcde"]
+
+
+def test_monitor_module_supports_legacy_path_listing(capsys, tmp_path: Path) -> None:
+    target = tmp_path / "latest.err"
+    _write_log(target, "err line\n", 0)
+
+    exit_code = monitor.main(["--dir", str(tmp_path), "--ext", ".err", "--select", "latest", "--n", "1"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert captured.out.strip() == str(target)
