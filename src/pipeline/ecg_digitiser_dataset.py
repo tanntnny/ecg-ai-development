@@ -457,17 +457,22 @@ def _transfer_file(source_path: Path, target_dir: Path, move: bool) -> None:
         shutil.copy2(source_path, target_path)
 
 
-def _convert_images(file_paths: list[Path], rotate_image: bool, rgba_to_rgb: bool) -> None:
-    for file_path in file_paths:
-        image = Image.open(file_path)
-        if rgba_to_rgb and image.mode == "RGBA":
-            image = image.convert("RGB")
-        if rotate_image:
-            json_file = file_path.with_suffix(".json")
-            if json_file.is_file():
-                data = json.loads(json_file.read_text(encoding="utf-8"))
-                image = image.rotate(float(data.get("rotate", 0)))
-        image.save(file_path)
+def _transfer_file_task(*, source_path: Path, target_dir: Path, move: bool) -> str:
+    _transfer_file(source_path, target_dir, move)
+    return source_path.name
+
+
+def _convert_image(*, file_path: Path, rotate_image: bool, rgba_to_rgb: bool) -> str:
+    image = Image.open(file_path)
+    if rgba_to_rgb and image.mode == "RGBA":
+        image = image.convert("RGB")
+    if rotate_image:
+        json_file = file_path.with_suffix(".json")
+        if json_file.is_file():
+            data = json.loads(json_file.read_text(encoding="utf-8"))
+            image = image.rotate(float(data.get("rotate", 0)))
+    image.save(file_path)
+    return file_path.name
 
 
 def _create_mask_from_json(
@@ -517,6 +522,97 @@ def _create_mask_from_json(
         Image.fromarray(mask).save(target_path)
 
 
+def _create_mask_task(
+    *,
+    json_path: Path,
+    mask_path: Path,
+    rgb: bool,
+    multilabel: bool,
+    plotted_pixels_key: str,
+) -> str:
+    _create_mask_from_json(
+        json_path=json_path,
+        mask_path=mask_path,
+        rgb=rgb,
+        multilabel=multilabel,
+        plotted_pixels_key=plotted_pixels_key,
+    )
+    return json_path.name
+
+
+def _record_key_from_name(name: str) -> str | None:
+    if "_hr" not in name:
+        return None
+    prefix, _ = name.split("_hr", 1)
+    return f"{prefix}_hr"
+
+
+def _run_parallel_tasks(
+    *,
+    executor_cls: Any,
+    items: list[Any],
+    worker_fn: Any,
+    make_kwargs: Any,
+    progress_callback: Callable[[dict[str, Any]], None] | None,
+    stage: str,
+    total: int,
+    extra_builder: Any,
+    num_workers: int,
+) -> None:
+    if total == 0:
+        return
+    with executor_cls(max_workers=num_workers) as executor:
+        futures = {executor.submit(worker_fn, **make_kwargs(item)): item for item in items}
+        for completed, future in enumerate(as_completed(futures), start=1):
+            item = futures[future]
+            result = future.result()
+            _report_progress(
+                progress_callback,
+                stage=stage,
+                completed=completed,
+                total=total,
+                extra=extra_builder(item, result),
+                force=completed == total,
+            )
+
+
+def _run_parallel_tasks_with_fallback(
+    *,
+    items: list[Any],
+    worker_fn: Any,
+    make_kwargs: Any,
+    progress_callback: Callable[[dict[str, Any]], None] | None,
+    stage: str,
+    total: int,
+    extra_builder: Any,
+    num_workers: int,
+) -> None:
+    try:
+        _run_parallel_tasks(
+            executor_cls=ProcessPoolExecutor,
+            items=items,
+            worker_fn=worker_fn,
+            make_kwargs=make_kwargs,
+            progress_callback=progress_callback,
+            stage=stage,
+            total=total,
+            extra_builder=extra_builder,
+            num_workers=num_workers,
+        )
+    except (NotImplementedError, PermissionError, OSError):
+        _run_parallel_tasks(
+            executor_cls=ThreadPoolExecutor,
+            items=items,
+            worker_fn=worker_fn,
+            make_kwargs=make_kwargs,
+            progress_callback=progress_callback,
+            stage=stage,
+            total=total,
+            extra_builder=extra_builder,
+            num_workers=num_workers,
+        )
+
+
 def create_nnunet_dataset(
     *,
     input_data: Path,
@@ -530,18 +626,26 @@ def create_nnunet_dataset(
     rotate_image: bool,
     plotted_pixels_key: str,
     no_split: bool,
+    num_workers: int | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
+    resolved_workers = max(1, int(num_workers or 1))
     if no_split:
         data_groups = {"imagesTr": [path for path in input_data.rglob("*") if path.is_file()], "imagesTv": [], "imagesTs": []}
     else:
         dg = pd.read_csv(database_file, index_col="ecg_id")
         dg["file_start"] = dg.index.map(lambda value: str(value).zfill(5))
-        all_file_paths = [path for path in input_data.rglob("*") if path.is_file()]
+        all_file_paths = sorted((path for path in input_data.rglob("*") if path.is_file()), key=lambda path: path.as_posix())
+        path_index: dict[str, list[Path]] = {}
+        for path in all_file_paths:
+            record_key = _record_key_from_name(path.name)
+            if record_key is None:
+                continue
+            path_index.setdefault(record_key, []).append(path)
         data_groups = {"imagesTr": [], "imagesTv": [], "imagesTs": []}
         for _, row in dg.iterrows():
             file_start = row["file_start"]
-            matches = [path for path in all_file_paths if f"{file_start}_hr" in path.as_posix()]
+            matches = path_index.get(f"{file_start}_hr", [])
             strat_fold = int(row["strat_fold"])
             if strat_fold in {1, 2, 3, 4, 5, 6, 7, 8}:
                 data_groups["imagesTr"].extend(matches)
@@ -554,30 +658,60 @@ def create_nnunet_dataset(
         target_dir = output_folder / group_name
         target_dir.mkdir(parents=True, exist_ok=True)
         total_files = len(file_paths)
-        for index, file_path in enumerate(file_paths, start=1):
-            _transfer_file(file_path, target_dir, move)
-            _report_progress(
-                progress_callback,
+        if resolved_workers == 1:
+            for index, file_path in enumerate(file_paths, start=1):
+                _transfer_file(file_path, target_dir, move)
+                _report_progress(
+                    progress_callback,
+                    stage="create_nnunet_dataset.transfer",
+                    completed=index,
+                    total=total_files,
+                    extra={"group": group_name, "file": file_path.name},
+                    force=index == total_files,
+                )
+        else:
+            _run_parallel_tasks(
+                executor_cls=ThreadPoolExecutor,
+                items=file_paths,
+                worker_fn=_transfer_file_task,
+                make_kwargs=lambda file_path: {"source_path": file_path, "target_dir": target_dir, "move": move},
+                progress_callback=progress_callback,
                 stage="create_nnunet_dataset.transfer",
-                completed=index,
                 total=total_files,
-                extra={"group": group_name, "file": file_path.name},
-                force=index == total_files,
+                extra_builder=lambda file_path, result: {"group": group_name, "file": str(result)},
+                num_workers=resolved_workers,
             )
 
     if rgba_to_rgb or rotate_image:
         for folder in ("imagesTr", "imagesTv", "imagesTs"):
             png_paths = sorted((output_folder / folder).glob("*.png"))
             total_pngs = len(png_paths)
-            _convert_images(png_paths, rotate_image=rotate_image, rgba_to_rgb=rgba_to_rgb)
-            _report_progress(
-                progress_callback,
-                stage="create_nnunet_dataset.convert",
-                completed=total_pngs,
-                total=total_pngs,
-                extra={"group": folder},
-                force=True,
-            )
+            if resolved_workers == 1:
+                for index, file_path in enumerate(png_paths, start=1):
+                    _convert_image(file_path=file_path, rotate_image=rotate_image, rgba_to_rgb=rgba_to_rgb)
+                    _report_progress(
+                        progress_callback,
+                        stage="create_nnunet_dataset.convert",
+                        completed=index,
+                        total=total_pngs,
+                        extra={"group": folder, "file": file_path.name},
+                        force=index == total_pngs,
+                    )
+            else:
+                _run_parallel_tasks_with_fallback(
+                    items=png_paths,
+                    worker_fn=_convert_image,
+                    make_kwargs=lambda file_path: {
+                        "file_path": file_path,
+                        "rotate_image": rotate_image,
+                        "rgba_to_rgb": rgba_to_rgb,
+                    },
+                    progress_callback=progress_callback,
+                    stage="create_nnunet_dataset.convert",
+                    total=total_pngs,
+                    extra_builder=lambda file_path, result: {"group": folder, "file": str(result)},
+                    num_workers=resolved_workers,
+                )
 
     if mask:
         for folder in ("imagesTr", "imagesTv", "imagesTs"):
@@ -586,22 +720,40 @@ def create_nnunet_dataset(
             new_folder_path.mkdir(parents=True, exist_ok=True)
             json_paths = sorted(old_folder_path.glob("*.json"))
             total_jsons = len(json_paths)
-            for index, json_path in enumerate(json_paths, start=1):
-                mask_path = new_folder_path / json_path.name.replace("_0000.json", ".png")
-                _create_mask_from_json(
-                    json_path=json_path,
-                    mask_path=mask_path,
-                    rgb=gray_to_rgb,
-                    multilabel=mask_multilabel,
-                    plotted_pixels_key=plotted_pixels_key,
-                )
-                _report_progress(
-                    progress_callback,
+            if resolved_workers == 1:
+                for index, json_path in enumerate(json_paths, start=1):
+                    mask_path = new_folder_path / json_path.name.replace("_0000.json", ".png")
+                    _create_mask_from_json(
+                        json_path=json_path,
+                        mask_path=mask_path,
+                        rgb=gray_to_rgb,
+                        multilabel=mask_multilabel,
+                        plotted_pixels_key=plotted_pixels_key,
+                    )
+                    _report_progress(
+                        progress_callback,
+                        stage="create_nnunet_dataset.mask",
+                        completed=index,
+                        total=total_jsons,
+                        extra={"group": folder, "file": json_path.name},
+                        force=index == total_jsons,
+                    )
+            else:
+                _run_parallel_tasks_with_fallback(
+                    items=json_paths,
+                    worker_fn=_create_mask_task,
+                    make_kwargs=lambda json_path: {
+                        "json_path": json_path,
+                        "mask_path": new_folder_path / json_path.name.replace("_0000.json", ".png"),
+                        "rgb": gray_to_rgb,
+                        "multilabel": mask_multilabel,
+                        "plotted_pixels_key": plotted_pixels_key,
+                    },
+                    progress_callback=progress_callback,
                     stage="create_nnunet_dataset.mask",
-                    completed=index,
                     total=total_jsons,
-                    extra={"group": folder, "file": json_path.name},
-                    force=index == total_jsons,
+                    extra_builder=lambda json_path, result: {"group": folder, "file": str(result)},
+                    num_workers=resolved_workers,
                 )
 
     num_training = len(list((output_folder / "imagesTr").glob("*.png")))
@@ -627,4 +779,5 @@ def create_nnunet_dataset(
         "num_validation_images": num_validation,
         "num_test_images": num_test,
         "mask_multilabel": mask_multilabel,
+        "num_workers": resolved_workers,
     }

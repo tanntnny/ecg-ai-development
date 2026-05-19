@@ -38,6 +38,7 @@ def test_prepare_batch_script_checks_for_generator_dir() -> None:
     assert 'ECG_DIGITISER_GENERATOR_PARALLEL="${ECG_DIGITISER_GENERATOR_PARALLEL:-1}"' in script_text
     assert 'ECG_DIGITISER_GENERATOR_WORKERS="${ECG_DIGITISER_GENERATOR_WORKERS:-${SLURM_CPUS_PER_TASK:-64}}"' in script_text
     assert 'ECG_DIGITISER_DENSIFY_WORKERS="${ECG_DIGITISER_DENSIFY_WORKERS:-8}"' in script_text
+    assert 'ECG_DIGITISER_NNUNET_WORKERS="${ECG_DIGITISER_NNUNET_WORKERS:-8}"' in script_text
     assert 'ECG_DIGITISER_RESUME="${ECG_DIGITISER_RESUME:-1}"' in script_text
 
 

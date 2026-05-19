@@ -265,6 +265,8 @@ def run(cfg: Any) -> None:
     max_records = int(raw_max_records) if raw_max_records not in (None, "") else None
     raw_densify_workers = os.environ.get("ECG_DIGITISER_DENSIFY_WORKERS", getattr(pipeline_cfg, "densify_workers", None))
     densify_workers = int(raw_densify_workers) if raw_densify_workers not in (None, "") else 1
+    raw_nnunet_workers = os.environ.get("ECG_DIGITISER_NNUNET_WORKERS", getattr(pipeline_cfg, "nnunet_workers", None))
+    nnunet_workers = int(raw_nnunet_workers) if raw_nnunet_workers not in (None, "") else 1
     resume_enabled = coerce_bool(os.environ.get("ECG_DIGITISER_RESUME", getattr(pipeline_cfg, "resume", None)), default=False)
 
     generator_cfg = getattr(pipeline_cfg, "generator", None)
@@ -300,6 +302,7 @@ def run(cfg: Any) -> None:
         ("Generator Parallel", parallel_requested),
         ("Generator Workers", parallel_workers if parallel_requested else "<preset/default>"),
         ("Densify Workers", densify_workers),
+        ("nnUNet Workers", nnunet_workers),
         ("Resume", resume_enabled),
         ("Max Records", max_records if max_records is not None else "<all>"),
     ]:
@@ -325,6 +328,7 @@ def run(cfg: Any) -> None:
             "generator_parallel": parallel_requested,
             "generator_workers": parallel_workers,
             "densify_workers": densify_workers,
+            "nnunet_workers": nnunet_workers,
             "resume_enabled": resume_enabled,
             "max_records": max_records,
         },
@@ -467,9 +471,10 @@ def run(cfg: Any) -> None:
             rotate_image=rotate_image,
             plotted_pixels_key=plotted_pixels_key,
             no_split=no_split,
+            num_workers=nnunet_workers,
             progress_callback=dataset_progress_logger("create_nnunet_dataset", "create_nnunet_dataset"),
         ),
-        detail={"output_folder": dataset_output_dir},
+        detail={"output_folder": dataset_output_dir, "num_workers": nnunet_workers},
         resume_validator=dataset_outputs_exist if resume_enabled else None,
     )
     preparation_summary["create_nnunet_dataset"] = dataset_info

@@ -659,6 +659,54 @@ def test_prepare_pipeline_passes_densify_workers_from_env(
     assert observed["densify_kwargs"]["num_workers"] == 6
 
 
+def test_prepare_pipeline_passes_nnunet_workers_from_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_manifest, _, _ = _write_prepare_source_manifest(tmp_path)
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "ecg-image-generator").mkdir(parents=True)
+    work_dir = tmp_path / "outputs" / "prepare"
+    prepared_records_dir = work_dir / "records500_prepared"
+    generated_images_dir = work_dir / "records500_prepared_w_images"
+    dataset_output_dir = work_dir / "Dataset500_Signals"
+
+    observed: dict[str, object] = {}
+
+    monkeypatch.setenv("ECG_DIGITISER_NNUNET_WORKERS", "5")
+    monkeypatch.setattr(prepare_module, "ensure_generator_prerequisites", lambda generator_python, generator_args: None)
+    monkeypatch.setattr(prepare_module, "prepare_ptbxl_records", lambda **kwargs: {"record_count": 0})
+    monkeypatch.setattr(
+        prepare_module,
+        "run_command",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(prepare_module, "attach_generated_images", lambda **kwargs: {"record_count": 0})
+    monkeypatch.setattr(prepare_module, "densify_plotted_pixels", lambda **kwargs: {"json_files_processed": 0})
+
+    def fake_create_nnunet_dataset(**kwargs):
+        observed["nnunet_kwargs"] = kwargs
+        return {"output_dir": str(dataset_output_dir), "num_training_images": 0}
+
+    monkeypatch.setattr(prepare_module, "create_nnunet_dataset", fake_create_nnunet_dataset)
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_manifest=str(source_manifest),
+            repo_dir=str(repo_dir),
+            work_dir=str(work_dir),
+            prepared_records_dir=str(prepared_records_dir),
+            generated_images_dir=str(generated_images_dir),
+            dataset_output_dir=str(dataset_output_dir),
+            generator_python="python3",
+        )
+    )
+
+    prepare_module.run(cfg)
+
+    assert observed["nnunet_kwargs"]["num_workers"] == 5
+
+
 def test_prepare_pipeline_resume_reuses_completed_stages_and_rewrites_summary(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -140,6 +140,7 @@ python tools/dev.py logs latest
 - nnUNet CLIs must already be installed and on `PATH` for `train_digitiser.py`.
 - The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.
 - The prepare batch wrapper also exposes `ECG_DIGITISER_DENSIFY_WORKERS` and defaults it to `8` so the `densify_plotted_pixels` stage can run in parallel without saturating shared storage.
+- The prepare batch wrapper also exposes `ECG_DIGITISER_NNUNET_WORKERS` and defaults it to `8` so `create_nnunet_dataset` can parallelize transfer, image conversion, and mask generation.
 - The prepare batch wrapper defaults `ECG_DIGITISER_RESUME=1`, which reuses previously completed prepare stages when `progress.json` and the expected stage outputs still match.
 - `conf/presets/ecg-digitiser-train.toml` now defaults to `device = "cuda"` for the GPU batch job.
 - Pretrained upstream `ECG-Digitiser` weights are not part of this flow. Git LFS retrieval is intentionally unsupported here; the supported path is to train new nnU-Net weights from the generated dataset.
