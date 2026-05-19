@@ -6,4 +6,4 @@ ptbxl_plus_dir = "data/ptb-xl-plus"
 records_subdir = "records500"
 work_dir = "outputs/ecg-digitiser-data"
 download = true
-overwrite = false
+overwrite = true
