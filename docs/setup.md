@@ -17,6 +17,20 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
+The root `requirements.txt` now includes the dependency union needed by the main repo and the upstream ECG digitiser image generator. To install into the active environment:
+
+```bash
+bash scripts/install_project_requirements.sh
+```
+
+Optional toggles:
+
+```bash
+INSTALL_DIGITISER_REQUIREMENTS=1 bash scripts/install_project_requirements.sh
+INSTALL_SCISPACY_MODEL=1 bash scripts/install_project_requirements.sh
+PYTHON_BIN=python ENABLE_CONDA=1 CONDA_ENV=ai-env bash scripts/install_project_requirements.sh
+```
+
 ## Option 2: Conda
 
 `environment.yaml` is the more opinionated environment definition and pins the project around Python 3.10, PyTorch 2.x, Lightning 2.x, and the ECG preprocessing dependencies.

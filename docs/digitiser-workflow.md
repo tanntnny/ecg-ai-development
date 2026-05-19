@@ -30,6 +30,12 @@ If PhysioNet or `wfdb` is flaky on the cluster, use the Kaggle-backed PTB-XL mir
 bash scripts/download_ecg_digitiser_data_kaggle.sh
 ```
 
+Before running the digitiser prepare stage on a fresh environment, install the unified root dependency set:
+
+```bash
+bash scripts/install_project_requirements.sh
+```
+
 The wrapper defaults to `conf/presets/ecg-digitiser-download.toml` and writes:
 
 ```text
