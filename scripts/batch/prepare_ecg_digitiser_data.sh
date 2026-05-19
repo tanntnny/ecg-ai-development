@@ -1,3 +1,5 @@
+#!/usr/bin/env bash
+
 #SBATCH --job-name=prepare-ecg-digitiser-data
 #SBATCH --partition=compute
 #SBATCH --nodes=1

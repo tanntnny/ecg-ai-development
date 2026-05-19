@@ -41,6 +41,8 @@ Prepare PTB-XL records, generate synthetic ECG pages, densify plotted pixels, an
 sbatch scripts/batch/prepare_ecg_digitiser_data.sh
 ```
 
+These `sbatch` entrypoints must keep `#!/usr/bin/env bash` as the first line or Slurm will reject them before submission.
+
 Train the segmentation model with nnUNet:
 
 ```bash

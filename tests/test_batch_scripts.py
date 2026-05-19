@@ -1,0 +1,27 @@
+from __future__ import annotations
+
+from pathlib import Path
+import subprocess
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+BATCH_DIR = PROJECT_ROOT / "scripts" / "batch"
+
+
+def test_all_batch_scripts_start_with_shebang() -> None:
+    for script_path in sorted(BATCH_DIR.glob("*.sh")):
+        first_line = script_path.read_text(encoding="utf-8").splitlines()[0]
+        assert first_line.startswith("#!"), f"{script_path} must start with a shebang for shell execution."
+
+
+def test_slurm_batch_scripts_have_sbatch_directives() -> None:
+    for script_name in ("prepare_ecg_digitiser_data.sh", "train_ecg_digitiser.sh"):
+        script_path = BATCH_DIR / script_name
+        lines = script_path.read_text(encoding="utf-8").splitlines()
+        assert lines[0] == "#!/usr/bin/env bash"
+        assert any(line.startswith("#SBATCH") for line in lines[1:])
+
+
+def test_batch_scripts_pass_bash_syntax_check() -> None:
+    for script_path in sorted(BATCH_DIR.glob("*.sh")):
+        subprocess.run(["bash", "-n", str(script_path)], check=True)
