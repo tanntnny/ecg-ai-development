@@ -193,7 +193,13 @@ def test_monitor_module_supports_legacy_cat_alias_shape(capsys, tmp_path: Path) 
 
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert captured.out.splitlines() == ["abcde"]
+    assert captured.out.splitlines() == [
+        f"==> {older} <==",
+        "older",
+        "",
+        f"==> {newer} <==",
+        "abcde",
+    ]
 
 
 def test_monitor_module_supports_legacy_path_listing(capsys, tmp_path: Path) -> None:
@@ -205,3 +211,41 @@ def test_monitor_module_supports_legacy_path_listing(capsys, tmp_path: Path) -> 
     captured = capsys.readouterr()
     assert exit_code == 0
     assert captured.out.strip() == str(target)
+
+
+def test_monitor_module_groups_latest_selection_per_extension(capsys, tmp_path: Path) -> None:
+    oldest_err = tmp_path / "oldest.err"
+    latest_err = tmp_path / "latest.err"
+    oldest_out = tmp_path / "oldest.out"
+    latest_out = tmp_path / "latest.out"
+    _write_log(oldest_err, "older err\n", -20)
+    _write_log(oldest_out, "older out\n", -10)
+    _write_log(latest_out, "latest out\n", -5)
+    _write_log(latest_err, "latest err\n", 0)
+
+    exit_code = monitor.main(["--dir", str(tmp_path), "--ext", ".err", ".out", "--select", "latest", "--n", "1"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert captured.out.splitlines() == [str(latest_err), str(latest_out)]
+
+
+def test_monitor_module_applies_n_per_extension(capsys, tmp_path: Path) -> None:
+    err_one = tmp_path / "one.err"
+    err_two = tmp_path / "two.err"
+    err_three = tmp_path / "three.err"
+    out_one = tmp_path / "one.out"
+    out_two = tmp_path / "two.out"
+    out_three = tmp_path / "three.out"
+    _write_log(err_one, "err one\n", -30)
+    _write_log(out_one, "out one\n", -25)
+    _write_log(err_two, "err two\n", -20)
+    _write_log(out_two, "out two\n", -15)
+    _write_log(err_three, "err three\n", -10)
+    _write_log(out_three, "out three\n", 0)
+
+    exit_code = monitor.main(["--dir", str(tmp_path), "--ext", ".err", ".out", "--select", "latest", "--n", "2"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert captured.out.splitlines() == [str(err_three), str(err_two), str(out_three), str(out_two)]

@@ -11,15 +11,39 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import OrderedDict
 from pathlib import Path
 
 from tools import logs
 
 
+def _normalize_ext(ext: str) -> str:
+    return ext if ext.startswith(".") else f".{ext}"
+
+
 def _discover_with_exts(log_dir: Path, exts: list[str]) -> list[logs.LogFile]:
     files = logs.discover_log_files(log_dir)
-    normalized_exts = {ext if ext.startswith(".") else f".{ext}" for ext in exts}
+    normalized_exts = {_normalize_ext(ext) for ext in exts}
     return [item for item in files if item.path.suffix in normalized_exts]
+
+
+def _select_latest_files(log_dir: Path, exts: list[str] | None, n: int) -> list[logs.LogFile]:
+    files = logs.discover_log_files(log_dir)
+    if exts is None:
+        return files[:n]
+
+    grouped: OrderedDict[str, list[logs.LogFile]] = OrderedDict(
+        (_normalize_ext(ext), []) for ext in exts
+    )
+    for item in files:
+        bucket = grouped.get(item.path.suffix)
+        if bucket is not None and len(bucket) < n:
+            bucket.append(item)
+
+    selected: list[logs.LogFile] = []
+    for bucket in grouped.values():
+        selected.extend(bucket)
+    return selected
 
 
 def _print_selected_files(args: argparse.Namespace) -> int:
@@ -32,12 +56,12 @@ def _print_selected_files(args: argparse.Namespace) -> int:
         print("Error: --n must be greater than 0", file=sys.stderr)
         return 2
 
-    files = _discover_with_exts(log_dir, args.ext) if args.ext else logs.discover_log_files(log_dir)
+    files = _select_latest_files(log_dir, args.ext, args.n)
     if not files:
         print(f"No files found in {log_dir}")
         return 0
 
-    selected = files[: args.n]
+    selected = files
     if not args.cat:
         for item in selected:
             print(item.path)
