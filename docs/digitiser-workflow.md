@@ -90,6 +90,8 @@ python tools/logs.py monitor --lines 50 --interval 10
 python tools/dev.py logs latest
 ```
 
+`monitor` watches the latest modified `*.out` and latest modified `*.err` files under `logs/`, following both concurrently and auto-switching when newer log files appear.
+
 ## Environment Assumptions
 
 - The download stage fetches PTB-XL metadata and `records500` from PhysioNet via `wfdb`, and fetches the required PTB-XL+ label CSVs via direct HTTPS URLs.

@@ -159,7 +159,8 @@ def command_monitor(args: argparse.Namespace) -> int:
 
     print(
         f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] "
-        f"monitoring {log_dir} (auto-switch every {args.interval:g}s)"
+        f"monitoring {log_dir} for latest modified .out/.err files "
+        f"(auto-switch every {args.interval:g}s)"
     )
 
     try:
@@ -226,7 +227,10 @@ def build_parser() -> argparse.ArgumentParser:
     tail.add_argument("--lines", type=int, default=50, help="lines to print")
     tail.set_defaults(handler=command_tail)
 
-    monitor = subparsers.add_parser("monitor", help="loop print newest .out and .err files")
+    monitor = subparsers.add_parser(
+        "monitor",
+        help="follow the latest modified .out and .err files",
+    )
     add_common_options(monitor, include_pattern=False)
     monitor.add_argument("--lines", type=int, default=50, help="lines to print")
     monitor.add_argument("--interval", type=float, default=10, help="seconds between refreshes (default: 10)")

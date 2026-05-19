@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import tools.logs as logs
 
@@ -57,3 +58,93 @@ def test_command_monitor_validates_interval(capsys, tmp_path: Path) -> None:
     captured = capsys.readouterr()
     assert exit_code == 2
     assert "--interval must be greater than 0" in captured.err
+
+
+def test_command_monitor_reports_missing_out_and_err_once(capsys, tmp_path: Path, monkeypatch) -> None:
+    sleep_calls = {"count": 0}
+
+    def fake_sleep(_: float) -> None:
+        sleep_calls["count"] += 1
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(logs.time, "sleep", fake_sleep)
+
+    exit_code = logs.main(["monitor", "--dir", str(tmp_path), "--interval", "1", "--lines", "10"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "[OUT] no *.out files found" in captured.out
+    assert "[ERR] no *.err files found" in captured.out
+    assert "Stopped monitor." in captured.out
+
+
+def test_command_monitor_switches_to_newer_out_file(capsys, tmp_path: Path, monkeypatch) -> None:
+    old_out = tmp_path / "old.out"
+    new_out = tmp_path / "new.out"
+    old_err = tmp_path / "old.err"
+    _write_log(old_out, "old out\n", -10)
+    _write_log(new_out, "new out\n", 0)
+    _write_log(old_err, "old err\n", -10)
+
+    sleep_calls = {"count": 0}
+
+    class FakeProcess:
+        def __init__(self, command: list[str]) -> None:
+            self.command = command
+            self.stdout: list[str] = []
+            self._terminated = False
+
+        def poll(self) -> int | None:
+            return 0 if self._terminated else None
+
+        def terminate(self) -> None:
+            self._terminated = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            self._terminated = True
+            return 0
+
+        def kill(self) -> None:
+            self._terminated = True
+
+    class FakeThread:
+        def __init__(self, target, args, daemon: bool) -> None:
+            self.target = target
+            self.args = args
+            self.daemon = daemon
+
+        def start(self) -> None:
+            return None
+
+        def join(self, timeout: float | None = None) -> None:
+            return None
+
+    def fake_discover_log_files(log_dir: Path, pattern: str | None = None) -> list[logs.LogFile]:
+        if pattern == "*.out":
+            chosen = old_out if sleep_calls["count"] == 0 else new_out
+            return [logs.LogFile(path=chosen, mtime=chosen.stat().st_mtime, size=chosen.stat().st_size)]
+        if pattern == "*.err":
+            return [logs.LogFile(path=old_err, mtime=old_err.stat().st_mtime, size=old_err.stat().st_size)]
+        return []
+
+    def fake_popen(command: list[str], stdout, stderr, text: bool, bufsize: int) -> FakeProcess:
+        return FakeProcess(command)
+
+    def fake_sleep(_: float) -> None:
+        sleep_calls["count"] += 1
+        if sleep_calls["count"] >= 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(logs, "discover_log_files", fake_discover_log_files)
+    monkeypatch.setattr(logs.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(logs.threading, "Thread", FakeThread)
+    monkeypatch.setattr(logs.time, "sleep", fake_sleep)
+
+    exit_code = logs.main(["monitor", "--dir", str(tmp_path), "--interval", "1", "--lines", "10"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert f"[OUT] following {old_out}" in captured.out
+    assert f"[ERR] following {old_err}" in captured.out
+    assert f"[OUT] switching to {new_out}" in captured.out
+    assert "Stopped monitor." in captured.out
