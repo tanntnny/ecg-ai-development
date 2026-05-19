@@ -33,6 +33,7 @@ SCISPACY_INSTALL_URL = (
     "https://s3-us-west-2.amazonaws.com/ai2-s2-scispacy/releases/v0.5.3/en_core_sci_sm-0.5.3.tar.gz"
 )
 HANDWRITING_TRIGGER_FLAGS = {"--fully_random", "--hw_text"}
+TRUTHY_VALUES = {"1", "true", "yes", "on"}
 
 
 def build_generator_command(
@@ -51,6 +52,51 @@ def build_generator_command(
         str(output_dir),
         *[str(arg) for arg in extra_args],
     ]
+
+
+def coerce_bool(value: Any, default: bool = False) -> bool:
+    if value in (None, ""):
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in TRUTHY_VALUES
+
+
+def _directory_has_any_file(folder: Path, *, suffixes: tuple[str, ...] | None = None) -> bool:
+    if not folder.is_dir():
+        return False
+    for path in folder.rglob("*"):
+        if not path.is_file():
+            continue
+        if suffixes is None or path.suffix.lower() in suffixes:
+            return True
+    return False
+
+
+def _generated_artifacts_exist(folder: Path) -> bool:
+    return _directory_has_any_file(folder, suffixes=(".json",)) and _directory_has_any_file(
+        folder,
+        suffixes=(".png", ".jpg", ".jpeg"),
+    )
+
+
+def _json_outputs_have_key(folder: Path, key: str) -> bool:
+    json_paths = sorted(folder.rglob("*.json"))
+    if not json_paths:
+        return False
+    for json_path in json_paths:
+        if f'"{key}"' not in json_path.read_text(encoding="utf-8"):
+            return False
+    return True
+
+
+def _nnunet_dataset_outputs_exist(output_folder: Path, *, mask: bool) -> bool:
+    if not (output_folder / "dataset.json").is_file():
+        return False
+    required_dirs = ["imagesTr", "imagesTv", "imagesTs"]
+    if mask:
+        required_dirs.extend(["labelsTr", "labelsTv", "labelsTs"])
+    return all((output_folder / dirname).is_dir() for dirname in required_dirs)
 
 
 def with_parallel_generator_args(
@@ -217,15 +263,13 @@ def run(cfg: Any) -> None:
     no_split = bool(getattr(pipeline_cfg, "no_split", False))
     raw_max_records = getattr(pipeline_cfg, "max_records", None)
     max_records = int(raw_max_records) if raw_max_records not in (None, "") else None
+    raw_densify_workers = os.environ.get("ECG_DIGITISER_DENSIFY_WORKERS", getattr(pipeline_cfg, "densify_workers", None))
+    densify_workers = int(raw_densify_workers) if raw_densify_workers not in (None, "") else 1
+    resume_enabled = coerce_bool(os.environ.get("ECG_DIGITISER_RESUME", getattr(pipeline_cfg, "resume", None)), default=False)
 
     generator_cfg = getattr(pipeline_cfg, "generator", None)
     generator_args = [str(arg) for arg in getattr(generator_cfg, "args", [])] if generator_cfg is not None else []
-    parallel_requested = str(os.environ.get("ECG_DIGITISER_GENERATOR_PARALLEL", "")).strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    parallel_requested = coerce_bool(os.environ.get("ECG_DIGITISER_GENERATOR_PARALLEL", ""), default=False)
     parallel_workers_text = str(os.environ.get("ECG_DIGITISER_GENERATOR_WORKERS", "")).strip()
     parallel_workers = int(parallel_workers_text) if parallel_workers_text else None
     generator_args = with_parallel_generator_args(
@@ -255,6 +299,8 @@ def run(cfg: Any) -> None:
         ("Generator Python", generator_python),
         ("Generator Parallel", parallel_requested),
         ("Generator Workers", parallel_workers if parallel_requested else "<preset/default>"),
+        ("Densify Workers", densify_workers),
+        ("Resume", resume_enabled),
         ("Max Records", max_records if max_records is not None else "<all>"),
     ]:
         table.add_row(field, str(value))
@@ -278,8 +324,11 @@ def run(cfg: Any) -> None:
             "generator_python": generator_python,
             "generator_parallel": parallel_requested,
             "generator_workers": parallel_workers,
+            "densify_workers": densify_workers,
+            "resume_enabled": resume_enabled,
             "max_records": max_records,
         },
+        resume_existing=resume_enabled,
     )
 
     preparation_summary: dict[str, Any] = {
@@ -327,6 +376,21 @@ def run(cfg: Any) -> None:
             ),
         )
 
+    def prepare_outputs_exist() -> bool:
+        return _directory_has_any_file(prepared_records_dir, suffixes=(".hea", ".dat", ".json"))
+
+    def generated_outputs_exist() -> bool:
+        return _generated_artifacts_exist(generated_images_dir)
+
+    def attached_outputs_exist() -> bool:
+        return generated_outputs_exist()
+
+    def densified_outputs_exist() -> bool:
+        return _json_outputs_have_key(generated_images_dir, plotted_pixels_key)
+
+    def dataset_outputs_exist() -> bool:
+        return _nnunet_dataset_outputs_exist(dataset_output_dir, mask=mask)
+
     prep_info = tracker.run_stage(
         "prepare_ptbxl_records",
         lambda: prepare_ptbxl_records(
@@ -340,6 +404,7 @@ def run(cfg: Any) -> None:
             progress_callback=dataset_progress_logger("prepare_ptbxl_records", "prepare_ptbxl_records"),
         ),
         detail={"output_folder": prepared_records_dir},
+        resume_validator=prepare_outputs_exist if resume_enabled else None,
     )
     preparation_summary["prepare_ptbxl_records"] = prep_info
 
@@ -360,6 +425,7 @@ def run(cfg: Any) -> None:
             heartbeat=generator_heartbeat,
         ),
         detail={"cwd": generator_dir, "command": shell_join(generator_command)},
+        resume_validator=generated_outputs_exist if resume_enabled else None,
     )
 
     attach_info = tracker.run_stage(
@@ -370,6 +436,7 @@ def run(cfg: Any) -> None:
             progress_callback=dataset_progress_logger("attach_generated_images", "attach_generated_images"),
         ),
         detail={"output_folder": generated_images_dir},
+        resume_validator=attached_outputs_exist if resume_enabled else None,
     )
     preparation_summary["attach_generated_images"] = attach_info
 
@@ -378,9 +445,11 @@ def run(cfg: Any) -> None:
         lambda: densify_plotted_pixels(
             folder=generated_images_dir,
             resample_factor=resample_factor,
+            num_workers=densify_workers,
             progress_callback=dataset_progress_logger("densify_plotted_pixels", "densify_plotted_pixels"),
         ),
-        detail={"folder": generated_images_dir, "resample_factor": resample_factor},
+        detail={"folder": generated_images_dir, "resample_factor": resample_factor, "num_workers": densify_workers},
+        resume_validator=densified_outputs_exist if resume_enabled else None,
     )
     preparation_summary["densify_plotted_pixels"] = densify_info
 
@@ -401,6 +470,7 @@ def run(cfg: Any) -> None:
             progress_callback=dataset_progress_logger("create_nnunet_dataset", "create_nnunet_dataset"),
         ),
         detail={"output_folder": dataset_output_dir},
+        resume_validator=dataset_outputs_exist if resume_enabled else None,
     )
     preparation_summary["create_nnunet_dataset"] = dataset_info
 

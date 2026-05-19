@@ -13,6 +13,7 @@ from scipy.io import wavfile
 from src.pipeline import run_pipeline
 from src.pipeline.build_ecg_data_csv import _build_rows
 from src.pipeline.config import load_preset, merge_stage_config
+from src.pipeline.ecg_digitiser_support import StageProgressTracker
 import src.pipeline.prepare_ecg_digitiser_data as prepare_module
 from src.pipeline.preprocess_ecg import run as run_preprocess_pipeline
 
@@ -23,6 +24,30 @@ def _write_point_csv(path: Path) -> None:
         for x in range(10):
             rows.append({"lead": lead, "x": float(x * 10), "y": float(lead_index + x)})
     pd.DataFrame(rows).to_csv(path, index=False)
+
+
+def _write_prepare_source_manifest(tmp_path: Path) -> tuple[Path, Path, Path]:
+    source_manifest = tmp_path / "source_manifest.json"
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    records_input_dir = tmp_path / "records500"
+    records_input_dir.mkdir()
+    ptbxl_database.write_text("ecg_id,strat_fold\n1,1\n", encoding="utf-8")
+    ptbxl_mapping.write_text("code,diagnostic,diagnostic_class\nNORM,1,NORM\n", encoding="utf-8")
+    source_manifest.write_text(
+        json.dumps(
+            {
+                "records_input_dir": str(records_input_dir.resolve()),
+                "ptbxl_database_file": str(ptbxl_database.resolve()),
+                "ptbxl_mapping_file": str(ptbxl_mapping.resolve()),
+                "sl_database_file": None,
+                "sl_mapping_file": None,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return source_manifest, ptbxl_database, ptbxl_mapping
 
 
 def test_merge_stage_config_merges_shared_values(tmp_path: Path) -> None:
@@ -53,6 +78,60 @@ def test_merge_stage_config_merges_shared_values(tmp_path: Path) -> None:
     assert merged["target_fs"] == 100
     assert merged["metadata_csv"] == "meta.csv"
     assert merged["preset_name"] == "demo"
+
+
+def test_stage_progress_tracker_reuses_validated_completed_stage(tmp_path: Path) -> None:
+    tracker = StageProgressTracker(work_dir=tmp_path, workflow="demo", stage_names=["stage_a", "stage_b"])
+    tracker.run_stage("stage_a", lambda: {"value": 1})
+    tracker.complete_run(summary={"done": True})
+
+    resumed = StageProgressTracker(work_dir=tmp_path, workflow="demo", stage_names=["stage_a", "stage_b"], resume_existing=True)
+    called = {"value": False}
+
+    result = resumed.run_stage(
+        "stage_a",
+        lambda: called.__setitem__("value", True),
+        resume_validator=lambda: True,
+    )
+
+    assert result == {"value": 1}
+    assert called["value"] is False
+    assert resumed.stage_state("stage_a")["status"] == "completed"
+
+
+def test_stage_progress_tracker_resume_validation_failure_resets_later_stages(tmp_path: Path) -> None:
+    tracker = StageProgressTracker(work_dir=tmp_path, workflow="demo", stage_names=["stage_a", "stage_b"])
+    tracker.run_stage("stage_a", lambda: {"value": 1})
+    tracker.run_stage("stage_b", lambda: {"value": 2})
+    tracker.complete_run(summary={"done": True})
+
+    resumed = StageProgressTracker(work_dir=tmp_path, workflow="demo", stage_names=["stage_a", "stage_b"], resume_existing=True)
+
+    result = resumed.run_stage(
+        "stage_a",
+        lambda: {"value": 3},
+        resume_validator=lambda: False,
+    )
+
+    assert result == {"value": 3}
+    assert resumed.stage_state("stage_a")["status"] == "completed"
+    assert resumed.stage_state("stage_a")["result"] == {"value": 3}
+    assert resumed.stage_state("stage_b")["status"] == "pending"
+    assert resumed.stage_state("stage_b")["result"] is None
+
+
+def test_stage_progress_tracker_reruns_failed_stage_on_resume(tmp_path: Path) -> None:
+    tracker = StageProgressTracker(work_dir=tmp_path, workflow="demo", stage_names=["stage_a"])
+    tracker.start_stage("stage_a")
+    tracker.fail_stage("stage_a", RuntimeError("boom"))
+
+    resumed = StageProgressTracker(work_dir=tmp_path, workflow="demo", stage_names=["stage_a"], resume_existing=True)
+
+    result = resumed.run_stage("stage_a", lambda: {"value": 4})
+
+    assert result == {"value": 4}
+    assert resumed.stage_state("stage_a")["status"] == "completed"
+    assert resumed.stage_state("stage_a")["result"] == {"value": 4}
 
 
 def test_run_pipeline_preprocess_points_csv(tmp_path: Path) -> None:
@@ -344,6 +423,7 @@ def test_prepare_pipeline_allows_manifest_without_ptbxl_plus_files(
         return {"record_count": 0}
 
     def fake_densify_plotted_pixels(**kwargs):
+        observed["densify_kwargs"] = kwargs
         return {"json_files_processed": 0}
 
     def fake_create_nnunet_dataset(**kwargs):
@@ -376,6 +456,7 @@ def test_prepare_pipeline_allows_manifest_without_ptbxl_plus_files(
     assert (work_dir / "run_summary.json").is_file()
     assert observed["run_command_kwargs"]["stream_output"] is True
     assert observed["run_command_kwargs"]["heartbeat_interval_sec"] == 30.0
+    assert observed["densify_kwargs"]["num_workers"] == 1
     assert progress["status"] == "completed"
     assert [stage["name"] for stage in progress["stages"]] == [
         "prepare_ptbxl_records",
@@ -506,6 +587,267 @@ def test_prepare_pipeline_adds_parallel_generator_flags_from_env(
     assert "64" in command
 
 
+def test_prepare_pipeline_passes_densify_workers_from_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_manifest = tmp_path / "source_manifest.json"
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    records_input_dir = tmp_path / "records500"
+    records_input_dir.mkdir()
+    ptbxl_database.write_text("ecg_id,strat_fold\n1,1\n", encoding="utf-8")
+    ptbxl_mapping.write_text("code,diagnostic,diagnostic_class\nNORM,1,NORM\n", encoding="utf-8")
+    source_manifest.write_text(
+        json.dumps(
+            {
+                "records_input_dir": str(records_input_dir.resolve()),
+                "ptbxl_database_file": str(ptbxl_database.resolve()),
+                "ptbxl_mapping_file": str(ptbxl_mapping.resolve()),
+                "sl_database_file": None,
+                "sl_mapping_file": None,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "ecg-image-generator").mkdir(parents=True)
+    work_dir = tmp_path / "outputs" / "prepare"
+    prepared_records_dir = work_dir / "records500_prepared"
+    generated_images_dir = work_dir / "records500_prepared_w_images"
+    dataset_output_dir = work_dir / "Dataset500_Signals"
+
+    observed: dict[str, object] = {}
+
+    monkeypatch.setenv("ECG_DIGITISER_DENSIFY_WORKERS", "6")
+    monkeypatch.setattr(prepare_module, "ensure_generator_prerequisites", lambda generator_python, generator_args: None)
+    monkeypatch.setattr(prepare_module, "prepare_ptbxl_records", lambda **kwargs: {"record_count": 0})
+    monkeypatch.setattr(
+        prepare_module,
+        "run_command",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(prepare_module, "attach_generated_images", lambda **kwargs: {"record_count": 0})
+
+    def fake_densify_plotted_pixels(**kwargs):
+        observed["densify_kwargs"] = kwargs
+        return {"json_files_processed": 0}
+
+    monkeypatch.setattr(prepare_module, "densify_plotted_pixels", fake_densify_plotted_pixels)
+    monkeypatch.setattr(
+        prepare_module,
+        "create_nnunet_dataset",
+        lambda **kwargs: {"output_dir": str(dataset_output_dir), "num_training_images": 0},
+    )
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_manifest=str(source_manifest),
+            repo_dir=str(repo_dir),
+            work_dir=str(work_dir),
+            prepared_records_dir=str(prepared_records_dir),
+            generated_images_dir=str(generated_images_dir),
+            dataset_output_dir=str(dataset_output_dir),
+            generator_python="python3",
+        )
+    )
+
+    prepare_module.run(cfg)
+
+    assert observed["densify_kwargs"]["num_workers"] == 6
+
+
+def test_prepare_pipeline_resume_reuses_completed_stages_and_rewrites_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_manifest, _, _ = _write_prepare_source_manifest(tmp_path)
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "ecg-image-generator").mkdir(parents=True)
+    work_dir = tmp_path / "outputs" / "prepare"
+    prepared_records_dir = work_dir / "records500_prepared"
+    generated_images_dir = work_dir / "records500_prepared_w_images"
+    dataset_output_dir = work_dir / "Dataset500_Signals"
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_manifest=str(source_manifest),
+            repo_dir=str(repo_dir),
+            work_dir=str(work_dir),
+            prepared_records_dir=str(prepared_records_dir),
+            generated_images_dir=str(generated_images_dir),
+            dataset_output_dir=str(dataset_output_dir),
+            generator_python="python3",
+            resume=False,
+        )
+    )
+
+    def fake_prepare_ptbxl_records(**kwargs):
+        prepared_records_dir.mkdir(parents=True, exist_ok=True)
+        (prepared_records_dir / "00001_hr.hea").write_text("header\n", encoding="utf-8")
+        return {"record_count": 1}
+
+    def fake_run_command(*args, **kwargs):
+        generated_images_dir.mkdir(parents=True, exist_ok=True)
+        (generated_images_dir / "00001_hr_0000.png").write_bytes(b"png")
+        (generated_images_dir / "00001_hr_0000.json").write_text(
+            json.dumps({"leads": [{"dense_plotted_pixels": [[0, 0], [1, 1]]}]}),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def fake_attach_generated_images(**kwargs):
+        return {"record_count": 1}
+
+    def fake_densify_plotted_pixels(**kwargs):
+        return {"json_files_processed": 1}
+
+    def fake_create_nnunet_dataset(**kwargs):
+        for dirname in ("imagesTr", "imagesTv", "imagesTs", "labelsTr", "labelsTv", "labelsTs"):
+            (dataset_output_dir / dirname).mkdir(parents=True, exist_ok=True)
+        (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+        return {"output_dir": str(dataset_output_dir), "num_training_images": 1}
+
+    monkeypatch.setattr(prepare_module, "prepare_ptbxl_records", fake_prepare_ptbxl_records)
+    monkeypatch.setattr(prepare_module, "run_command", fake_run_command)
+    monkeypatch.setattr(prepare_module, "attach_generated_images", fake_attach_generated_images)
+    monkeypatch.setattr(prepare_module, "densify_plotted_pixels", fake_densify_plotted_pixels)
+    monkeypatch.setattr(prepare_module, "create_nnunet_dataset", fake_create_nnunet_dataset)
+
+    prepare_module.run(cfg)
+    (work_dir / "run_summary.json").write_text("stale\n", encoding="utf-8")
+
+    observed = {"prepare": 0, "generate": 0, "attach": 0, "densify": 0, "dataset": 0}
+
+    monkeypatch.setenv("ECG_DIGITISER_RESUME", "1")
+
+    def counting_prepare(**kwargs):
+        observed["prepare"] += 1
+        return {"record_count": 1}
+
+    def counting_run_command(*args, **kwargs):
+        observed["generate"] += 1
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def counting_attach(**kwargs):
+        observed["attach"] += 1
+        return {"record_count": 1}
+
+    def counting_densify(**kwargs):
+        observed["densify"] += 1
+        return {"json_files_processed": 1}
+
+    def counting_dataset(**kwargs):
+        observed["dataset"] += 1
+        return {"output_dir": str(dataset_output_dir), "num_training_images": 1}
+
+    monkeypatch.setattr(prepare_module, "prepare_ptbxl_records", counting_prepare)
+    monkeypatch.setattr(prepare_module, "run_command", counting_run_command)
+    monkeypatch.setattr(prepare_module, "attach_generated_images", counting_attach)
+    monkeypatch.setattr(prepare_module, "densify_plotted_pixels", counting_densify)
+    monkeypatch.setattr(prepare_module, "create_nnunet_dataset", counting_dataset)
+
+    prepare_module.run(cfg)
+
+    assert observed == {"prepare": 0, "generate": 0, "attach": 0, "densify": 0, "dataset": 0}
+    assert (work_dir / "run_summary.json").read_text(encoding="utf-8") != "stale\n"
+    progress = json.loads((work_dir / "progress.json").read_text(encoding="utf-8"))
+    assert progress["metadata"]["resume_enabled"] is True
+
+
+def test_prepare_pipeline_resume_reruns_from_failed_densify_stage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_manifest, _, _ = _write_prepare_source_manifest(tmp_path)
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "ecg-image-generator").mkdir(parents=True)
+    work_dir = tmp_path / "outputs" / "prepare"
+    prepared_records_dir = work_dir / "records500_prepared"
+    generated_images_dir = work_dir / "records500_prepared_w_images"
+    dataset_output_dir = work_dir / "Dataset500_Signals"
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_manifest=str(source_manifest),
+            repo_dir=str(repo_dir),
+            work_dir=str(work_dir),
+            prepared_records_dir=str(prepared_records_dir),
+            generated_images_dir=str(generated_images_dir),
+            dataset_output_dir=str(dataset_output_dir),
+            generator_python="python3",
+        )
+    )
+
+    prepared_records_dir.mkdir(parents=True, exist_ok=True)
+    (prepared_records_dir / "00001_hr.hea").write_text("header\n", encoding="utf-8")
+    generated_images_dir.mkdir(parents=True, exist_ok=True)
+    (generated_images_dir / "00001_hr_0000.png").write_bytes(b"png")
+    (generated_images_dir / "00001_hr_0000.json").write_text(
+        json.dumps({"leads": [{"dense_plotted_pixels": [[0, 0], [1, 1]]}]}),
+        encoding="utf-8",
+    )
+    for dirname in ("imagesTr", "imagesTv", "imagesTs", "labelsTr", "labelsTv", "labelsTs"):
+        (dataset_output_dir / dirname).mkdir(parents=True, exist_ok=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+
+    tracker = StageProgressTracker(
+        work_dir=work_dir,
+        workflow="prepare_ecg_digitiser_data",
+        stage_names=[
+            "prepare_ptbxl_records",
+            "generate_images",
+            "attach_generated_images",
+            "densify_plotted_pixels",
+            "create_nnunet_dataset",
+            "write_summary",
+        ],
+    )
+    tracker.complete_stage("prepare_ptbxl_records", result={"record_count": 1})
+    tracker.complete_stage("generate_images", result={"generated_artifacts": {"png_files": 1, "json_files": 1}})
+    tracker.complete_stage("attach_generated_images", result={"record_count": 1})
+    tracker.start_stage("densify_plotted_pixels")
+    tracker.fail_stage("densify_plotted_pixels", RuntimeError("boom"))
+    tracker.complete_stage("create_nnunet_dataset", result={"output_dir": str(dataset_output_dir), "num_training_images": 1})
+    tracker.complete_run(summary={"done": False})
+
+    observed = {"prepare": 0, "generate": 0, "attach": 0, "densify": 0, "dataset": 0}
+
+    monkeypatch.setenv("ECG_DIGITISER_RESUME", "1")
+    monkeypatch.setattr(prepare_module, "prepare_ptbxl_records", lambda **kwargs: observed.__setitem__("prepare", observed["prepare"] + 1))
+    monkeypatch.setattr(
+        prepare_module,
+        "run_command",
+        lambda *args, **kwargs: observed.__setitem__("generate", observed["generate"] + 1),
+    )
+    monkeypatch.setattr(
+        prepare_module,
+        "attach_generated_images",
+        lambda **kwargs: observed.__setitem__("attach", observed["attach"] + 1),
+    )
+
+    def fake_densify(**kwargs):
+        observed["densify"] += 1
+        return {"json_files_processed": 1}
+
+    def fake_dataset(**kwargs):
+        observed["dataset"] += 1
+        return {"output_dir": str(dataset_output_dir), "num_training_images": 1}
+
+    monkeypatch.setattr(prepare_module, "densify_plotted_pixels", fake_densify)
+    monkeypatch.setattr(prepare_module, "create_nnunet_dataset", fake_dataset)
+
+    prepare_module.run(cfg)
+
+    assert observed["prepare"] == 0
+    assert observed["generate"] == 0
+    assert observed["attach"] == 0
+    assert observed["densify"] == 1
+    assert observed["dataset"] == 1
+
+
 def test_default_prepare_preset_does_not_require_scispacy() -> None:
     project_root = Path(__file__).resolve().parents[2]
     preset_path = project_root / "conf" / "presets" / "ecg-digitiser-prepare.toml"
@@ -516,6 +858,7 @@ def test_default_prepare_preset_does_not_require_scispacy() -> None:
     generator_args = [str(arg) for arg in cfg["generator"]["args"]]
 
     assert prepare_module.generator_args_require_scispacy(generator_args) is False
+    assert generator_args[generator_args.index("--num_images_per_ecg") + 1] == "1"
 
 
 def test_generator_args_require_scispacy_for_fully_random_and_hw_text() -> None:

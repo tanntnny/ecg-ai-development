@@ -135,9 +135,12 @@ python tools/dev.py logs latest
 - The Kaggle-backed downloader requires either `KAGGLE_CONFIG_DIR` or `KAGGLE_USERNAME` plus `KAGGLE_KEY`.
 - The synthetic image generator may run in a different Python environment from this repo. Set `generator_python` in the prepare preset accordingly.
 - The default prepare preset is the fast training-scale path and does not use handwriting augmentation. Custom presets that enable `--fully_random` or `--hw_text` require the SciSpaCy model `en_core_sci_sm`.
+- The default prepare preset now uses `--num_images_per_ecg 1` to keep dataset generation and downstream JSON processing lighter by default.
 - `external/ECG-Digitiser` is a tracked git submodule. Fresh checkouts must run `git submodule update --init --recursive` before the prepare/train workflows.
 - nnUNet CLIs must already be installed and on `PATH` for `train_digitiser.py`.
 - The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.
+- The prepare batch wrapper also exposes `ECG_DIGITISER_DENSIFY_WORKERS` and defaults it to `8` so the `densify_plotted_pixels` stage can run in parallel without saturating shared storage.
+- The prepare batch wrapper defaults `ECG_DIGITISER_RESUME=1`, which reuses previously completed prepare stages when `progress.json` and the expected stage outputs still match.
 - `conf/presets/ecg-digitiser-train.toml` now defaults to `device = "cuda"` for the GPU batch job.
 - Pretrained upstream `ECG-Digitiser` weights are not part of this flow. Git LFS retrieval is intentionally unsupported here; the supported path is to train new nnU-Net weights from the generated dataset.
 

@@ -521,7 +521,32 @@ def test_densify_plotted_pixels_adds_dense_key(tmp_path: Path) -> None:
 
     updated = json.loads(sample_json.read_text(encoding="utf-8"))
     assert summary["json_files_processed"] == 1
+    assert summary["num_workers"] == 1
     assert len(updated["leads"][0]["dense_plotted_pixels"]) == 3
+
+
+def test_densify_plotted_pixels_supports_parallel_workers(tmp_path: Path) -> None:
+    for index in range(3):
+        sample_json = tmp_path / f"sample_{index}.json"
+        sample_json.write_text(
+            json.dumps(
+                {
+                    "height": 10,
+                    "width": 10,
+                    "full_mode_lead": "II",
+                    "leads": [{"lead_name": "I", "plotted_pixels": [[0, 0], [2, 2]], "start_sample": 0, "end_sample": 10}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    summary = densify_plotted_pixels(folder=tmp_path, resample_factor=3, num_workers=2)
+
+    assert summary["json_files_processed"] == 3
+    assert summary["num_workers"] == 2
+    for sample_json in sorted(tmp_path.glob("*.json")):
+        updated = json.loads(sample_json.read_text(encoding="utf-8"))
+        assert len(updated["leads"][0]["dense_plotted_pixels"]) == 3
 
 
 def test_create_nnunet_dataset_writes_images_labels_and_dataset_json(tmp_path: Path) -> None:

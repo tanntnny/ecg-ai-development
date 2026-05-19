@@ -22,7 +22,7 @@ args = [
   "--random_print_header", "0.7",
   "--calibration_pulse", "0.6",
   "-rot", "5",
-  "--num_images_per_ecg", "4",
+  "--num_images_per_ecg", "1",
   "--random_bw", "0.1",
 ]
 

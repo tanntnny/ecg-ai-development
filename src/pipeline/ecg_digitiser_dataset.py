@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 import json
 import os
 import shutil
@@ -334,46 +335,115 @@ def densify_plotted_pixels(
     folder: Path,
     resample_factor: int,
     include_augmented: bool = True,
+    num_workers: int | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     processed = 0
     json_paths = sorted(folder.rglob("*.json"))
     total_json_files = len(json_paths)
-    for file_path in json_paths:
-        data = json.loads(file_path.read_text(encoding="utf-8"))
-        keys_to_process = ["leads"]
-        if include_augmented and "leads_augmented" in data:
-            keys_to_process.append("leads_augmented")
-
-        for key in keys_to_process:
-            for lead in data.get(key, []):
-                pixels = np.asarray(lead.get("plotted_pixels", []), dtype=float)
-                if len(pixels) < 2:
-                    lead["dense_plotted_pixels"] = pixels.tolist()
-                    continue
-                new_pixels = np.zeros(((len(pixels) - 1) * resample_factor, 2), dtype=float)
-                for index in range(len(pixels) - 1):
-                    start = index * resample_factor
-                    stop = (index + 1) * resample_factor
-                    new_pixels[start:stop, 0] = np.linspace(pixels[index, 0], pixels[index + 1, 0], resample_factor)
-                    new_pixels[start:stop, 1] = np.linspace(pixels[index, 1], pixels[index + 1, 1], resample_factor)
-                lead["dense_plotted_pixels"] = new_pixels.tolist()
-        file_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        processed += 1
-        _report_progress(
-            progress_callback,
-            stage="densify_plotted_pixels",
-            completed=processed,
-            total=total_json_files,
-            extra={"file": str(file_path)},
-            force=processed == total_json_files,
-        )
+    resolved_workers = max(1, int(num_workers or 1))
+    if resolved_workers == 1:
+        for file_path in json_paths:
+            _densify_json_file(
+                file_path=file_path,
+                resample_factor=resample_factor,
+                include_augmented=include_augmented,
+            )
+            processed += 1
+            _report_progress(
+                progress_callback,
+                stage="densify_plotted_pixels",
+                completed=processed,
+                total=total_json_files,
+                extra={"file": str(file_path)},
+                force=processed == total_json_files,
+            )
+    else:
+        try:
+            processed = _densify_plotted_pixels_parallel(
+                executor_cls=ProcessPoolExecutor,
+                json_paths=json_paths,
+                resample_factor=resample_factor,
+                include_augmented=include_augmented,
+                num_workers=resolved_workers,
+                total_json_files=total_json_files,
+                progress_callback=progress_callback,
+            )
+        except (NotImplementedError, PermissionError, OSError):
+            processed = _densify_plotted_pixels_parallel(
+                executor_cls=ThreadPoolExecutor,
+                json_paths=json_paths,
+                resample_factor=resample_factor,
+                include_augmented=include_augmented,
+                num_workers=resolved_workers,
+                total_json_files=total_json_files,
+                progress_callback=progress_callback,
+            )
 
     return {
         "json_files_processed": processed,
         "resample_factor": resample_factor,
+        "num_workers": resolved_workers,
         "output_dir": str(folder),
     }
+
+
+def _densify_json_file(*, file_path: Path, resample_factor: int, include_augmented: bool) -> str:
+    data = json.loads(file_path.read_text(encoding="utf-8"))
+    keys_to_process = ["leads"]
+    if include_augmented and "leads_augmented" in data:
+        keys_to_process.append("leads_augmented")
+
+    for key in keys_to_process:
+        for lead in data.get(key, []):
+            pixels = np.asarray(lead.get("plotted_pixels", []), dtype=float)
+            if len(pixels) < 2:
+                lead["dense_plotted_pixels"] = pixels.tolist()
+                continue
+            new_pixels = np.zeros(((len(pixels) - 1) * resample_factor, 2), dtype=float)
+            for index in range(len(pixels) - 1):
+                start = index * resample_factor
+                stop = (index + 1) * resample_factor
+                new_pixels[start:stop, 0] = np.linspace(pixels[index, 0], pixels[index + 1, 0], resample_factor)
+                new_pixels[start:stop, 1] = np.linspace(pixels[index, 1], pixels[index + 1, 1], resample_factor)
+            lead["dense_plotted_pixels"] = new_pixels.tolist()
+    file_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return str(file_path)
+
+
+def _densify_plotted_pixels_parallel(
+    *,
+    executor_cls: type[ProcessPoolExecutor] | type[ThreadPoolExecutor],
+    json_paths: list[Path],
+    resample_factor: int,
+    include_augmented: bool,
+    num_workers: int,
+    total_json_files: int,
+    progress_callback: Callable[[dict[str, Any]], None] | None,
+) -> int:
+    processed = 0
+    with executor_cls(max_workers=num_workers) as executor:
+        futures = [
+            executor.submit(
+                _densify_json_file,
+                file_path=file_path,
+                resample_factor=resample_factor,
+                include_augmented=include_augmented,
+            )
+            for file_path in json_paths
+        ]
+        for future in as_completed(futures):
+            completed_path = future.result()
+            processed += 1
+            _report_progress(
+                progress_callback,
+                stage="densify_plotted_pixels",
+                completed=processed,
+                total=total_json_files,
+                extra={"file": str(completed_path)},
+                force=processed == total_json_files,
+            )
+    return processed
 
 
 def _transfer_file(source_path: Path, target_dir: Path, move: bool) -> None:

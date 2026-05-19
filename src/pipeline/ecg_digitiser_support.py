@@ -68,6 +68,7 @@ class StageProgressTracker:
         console: Any | None = None,
         summary_filename: str = "run_summary.json",
         metadata: dict[str, Any] | None = None,
+        resume_existing: bool = False,
     ) -> None:
         self.work_dir = work_dir
         self.console = console
@@ -75,7 +76,15 @@ class StageProgressTracker:
         self.summary_path = work_dir / summary_filename
         self.started_at = time.time()
         self.stage_order = list(stage_names)
-        self.state: dict[str, Any] = {
+        self.resume_existing = resume_existing
+        self.state = self._build_initial_state(workflow=workflow, metadata=metadata)
+        if self.resume_existing and self.progress_path.is_file():
+            previous_state = read_json(self.progress_path)
+            self.state = self._restore_state(previous_state, workflow=workflow, metadata=metadata)
+        self._write()
+
+    def _build_initial_state(self, *, workflow: str, metadata: dict[str, Any] | None) -> dict[str, Any]:
+        return {
             "workflow": workflow,
             "status": "running",
             "started_at": utc_now_iso(),
@@ -101,13 +110,46 @@ class StageProgressTracker:
                 for stage_name in self.stage_order
             ],
         }
-        self._write()
+
+    def _restore_state(self, previous_state: dict[str, Any], *, workflow: str, metadata: dict[str, Any] | None) -> dict[str, Any]:
+        restored = self._build_initial_state(workflow=workflow, metadata=metadata)
+        previous_stage_map = {str(stage.get("name")): stage for stage in previous_state.get("stages", [])}
+        for stage_name in self.stage_order:
+            restored_stage = next(stage for stage in restored["stages"] if stage["name"] == stage_name)
+            previous_stage = previous_stage_map.get(stage_name)
+            if previous_stage is None:
+                continue
+            if previous_stage.get("status") in {"completed", "skipped", "running", "failed"}:
+                restored_stage.update(
+                    {
+                        "status": previous_stage.get("status"),
+                        "started_at": previous_stage.get("started_at"),
+                        "finished_at": previous_stage.get("finished_at"),
+                        "duration_sec": previous_stage.get("duration_sec"),
+                        "detail": previous_stage.get("detail"),
+                        "result": previous_stage.get("result"),
+                        "error": previous_stage.get("error"),
+                    }
+                )
+        restored["metadata"] = _merge_json_value(
+            restored.get("metadata"),
+            {
+                "resume_enabled": True,
+                "resumed_from_progress": True,
+                "previous_status": previous_state.get("status"),
+                "previous_updated_at": previous_state.get("updated_at"),
+            },
+        )
+        return restored
 
     def _stage(self, name: str) -> dict[str, Any]:
         for stage in self.state["stages"]:
             if stage["name"] == name:
                 return stage
         raise KeyError(f"Unknown stage: {name}")
+
+    def stage_state(self, name: str) -> dict[str, Any]:
+        return dict(self._stage(name))
 
     def _write(self) -> None:
         self.state["updated_at"] = utc_now_iso()
@@ -132,6 +174,23 @@ class StageProgressTracker:
         self.state["current_stage"] = name
         index = self.stage_order.index(name) + 1
         self._print(f"[{index}/{len(self.stage_order)}] Starting {name}")
+        self._write()
+
+    def reset_stages_from(self, name: str) -> None:
+        start_index = self.stage_order.index(name)
+        for stage_name in self.stage_order[start_index:]:
+            stage = self._stage(stage_name)
+            stage["status"] = "pending"
+            stage["started_at"] = None
+            stage["finished_at"] = None
+            stage["duration_sec"] = None
+            stage["detail"] = None
+            stage["result"] = None
+            stage["error"] = None
+        self.state["status"] = "running"
+        self.state["current_stage"] = None
+        self.state["finished_at"] = None
+        self.state["duration_sec"] = None
         self._write()
 
     def update_stage(
@@ -168,6 +227,16 @@ class StageProgressTracker:
         self._print(f"Completed {name}", style="green")
         self._write()
 
+    def reuse_stage(self, name: str, *, detail: Any | None = None, message: str | None = None) -> Any:
+        stage = self._stage(name)
+        if detail is not None:
+            stage["detail"] = _merge_json_value(stage.get("detail"), detail)
+        self.state["current_stage"] = None
+        if message:
+            self._print(message, style="yellow")
+        self._write()
+        return stage.get("result")
+
     def skip_stage(self, name: str, *, detail: Any | None = None, result: Any | None = None) -> None:
         stage = self._stage(name)
         stage["status"] = "skipped"
@@ -199,7 +268,20 @@ class StageProgressTracker:
         self._print(f"Failed {name}: {error}", style="red")
         self._write()
 
-    def run_stage(self, name: str, func: Any, *, detail: Any | None = None) -> Any:
+    def run_stage(self, name: str, func: Any, *, detail: Any | None = None, resume_validator: Any | None = None) -> Any:
+        stage = self._stage(name)
+        if resume_validator is not None and stage["status"] in {"completed", "skipped"}:
+            if resume_validator():
+                return self.reuse_stage(
+                    name,
+                    detail={"resume": {"reused": True, "validated_at": utc_now_iso()}},
+                    message=f"Reusing completed stage {name}",
+                )
+            self._print(f"Resume validation failed for {name}; rerunning from this stage", style="yellow")
+            self.reset_stages_from(name)
+        elif stage["status"] in {"running", "failed"}:
+            self._print(f"Rerunning incomplete stage {name}", style="yellow")
+            self.reset_stages_from(name)
         self.start_stage(name, detail=detail)
         try:
             result = func()
