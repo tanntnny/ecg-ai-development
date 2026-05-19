@@ -336,6 +336,7 @@ def test_prepare_pipeline_allows_manifest_without_ptbxl_plus_files(
         return {"record_count": 0}
 
     def fake_run_command(*args, **kwargs):
+        observed["run_command_kwargs"] = kwargs
         generated_images_dir.mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -373,6 +374,8 @@ def test_prepare_pipeline_allows_manifest_without_ptbxl_plus_files(
     assert observed["sl_database_file"] is None
     assert observed["sl_mapping_file"] is None
     assert (work_dir / "run_summary.json").is_file()
+    assert observed["run_command_kwargs"]["stream_output"] is True
+    assert observed["run_command_kwargs"]["heartbeat_interval_sec"] == 30.0
     assert progress["status"] == "completed"
     assert [stage["name"] for stage in progress["stages"]] == [
         "prepare_ptbxl_records",

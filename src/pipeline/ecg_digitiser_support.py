@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import queue
 import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,15 @@ def _coerce_json_value(value: Any) -> Any:
     if isinstance(value, (list, tuple, set)):
         return [_coerce_json_value(item) for item in value]
     return str(value)
+
+
+def _merge_json_value(current: Any, update: Any) -> Any:
+    if isinstance(current, dict) and isinstance(update, dict):
+        merged = dict(current)
+        for key, value in update.items():
+            merged[str(key)] = _merge_json_value(merged.get(str(key)), value)
+        return merged
+    return _coerce_json_value(update)
 
 
 class StageProgressTracker:
@@ -123,6 +134,24 @@ class StageProgressTracker:
         self._print(f"[{index}/{len(self.stage_order)}] Starting {name}")
         self._write()
 
+    def update_stage(
+        self,
+        name: str,
+        *,
+        detail: Any | None = None,
+        result: Any | None = None,
+        message: str | None = None,
+        style: str = "cyan",
+    ) -> None:
+        stage = self._stage(name)
+        if detail is not None:
+            stage["detail"] = _merge_json_value(stage.get("detail"), detail)
+        if result is not None:
+            stage["result"] = _merge_json_value(stage.get("result"), result)
+        if message:
+            self._print(message, style=style)
+        self._write()
+
     def complete_stage(self, name: str, *, result: Any | None = None, detail: Any | None = None) -> None:
         stage = self._stage(name)
         started_at = stage["started_at"]
@@ -196,21 +225,81 @@ def run_command(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
     check: bool = True,
+    stream_output: bool = False,
+    heartbeat_interval_sec: float | None = None,
+    heartbeat: Any | None = None,
 ) -> subprocess.CompletedProcess[str]:
     cmd_text = shell_join(parts)
     print(f"$ {cmd_text}")
-    completed = subprocess.run(
-        [str(part) for part in parts],
-        cwd=str(cwd) if cwd is not None else None,
-        env=env,
-        check=False,
-        text=True,
-        capture_output=True,
-    )
-    if completed.stdout:
-        print(completed.stdout)
-    if completed.stderr:
-        print(completed.stderr)
+    if stream_output:
+        process = subprocess.Popen(
+            [str(part) for part in parts],
+            cwd=str(cwd) if cwd is not None else None,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
+        line_queue: queue.Queue[tuple[str, str | None]] = queue.Queue()
+
+        def reader(stream: Any, label: str, sink: list[str]) -> None:
+            try:
+                assert stream is not None
+                for line in iter(stream.readline, ""):
+                    sink.append(line)
+                    line_queue.put((label, line))
+            finally:
+                if stream is not None:
+                    stream.close()
+                line_queue.put((label, None))
+
+        stdout_thread = threading.Thread(target=reader, args=(process.stdout, "stdout", stdout_lines), daemon=True)
+        stderr_thread = threading.Thread(target=reader, args=(process.stderr, "stderr", stderr_lines), daemon=True)
+        stdout_thread.start()
+        stderr_thread.start()
+
+        open_streams = {"stdout", "stderr"}
+        next_heartbeat = time.time() + heartbeat_interval_sec if heartbeat_interval_sec else None
+        while open_streams:
+            timeout = None
+            if next_heartbeat is not None:
+                timeout = max(0.1, next_heartbeat - time.time())
+            try:
+                label, line = line_queue.get(timeout=timeout)
+                if line is None:
+                    open_streams.discard(label)
+                    continue
+                print(line, end="")
+            except queue.Empty:
+                if heartbeat is not None and heartbeat_interval_sec:
+                    heartbeat()
+                    next_heartbeat = time.time() + heartbeat_interval_sec
+
+        stdout_thread.join()
+        stderr_thread.join()
+        returncode = process.wait()
+        completed = subprocess.CompletedProcess(
+            [str(part) for part in parts],
+            returncode,
+            stdout="".join(stdout_lines),
+            stderr="".join(stderr_lines),
+        )
+    else:
+        completed = subprocess.run(
+            [str(part) for part in parts],
+            cwd=str(cwd) if cwd is not None else None,
+            env=env,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        if completed.stdout:
+            print(completed.stdout)
+        if completed.stderr:
+            print(completed.stderr)
     if check and completed.returncode != 0:
         raise subprocess.CalledProcessError(
             completed.returncode,

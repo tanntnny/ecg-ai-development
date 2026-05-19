@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -73,6 +73,31 @@ def _load_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _report_progress(
+    progress_callback: Callable[[dict[str, Any]], None] | None,
+    *,
+    stage: str,
+    completed: int,
+    total: int,
+    extra: dict[str, Any] | None = None,
+    force: bool = False,
+) -> None:
+    if progress_callback is None:
+        return
+    if not force and completed != total and completed != 1 and completed % 100 != 0:
+        return
+    payload = {
+        "stage": stage,
+        "completed": completed,
+        "total": total,
+    }
+    if total > 0:
+        payload["percent"] = round((completed / total) * 100, 2)
+    if extra:
+        payload.update(extra)
+    progress_callback(payload)
+
+
 def prepare_ptbxl_records(
     *,
     input_folder: Path,
@@ -82,6 +107,7 @@ def prepare_ptbxl_records(
     sl_mapping_file: Path | None,
     output_folder: Path,
     max_records: int | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     df_ptbxl_mapping = pd.read_csv(ptbxl_mapping_file, index_col=0)
     subclass_to_superclass = {
@@ -129,7 +155,8 @@ def prepare_ptbxl_records(
             raise ValueError(f"max_records must be positive when provided, got {max_records}.")
         records = records[:max_records]
     copied_signal_files = 0
-    for record in records:
+    total_records = len(records)
+    for index, record in enumerate(records, start=1):
         record_path = input_folder / f"{record}.hea"
         relative_path = Path(record)
         ecg_id = int(relative_path.name.split("_")[0])
@@ -221,6 +248,14 @@ def prepare_ptbxl_records(
                 if source_signal.is_file():
                     shutil.copy2(source_signal, target_signal)
                     copied_signal_files += 1
+        _report_progress(
+            progress_callback,
+            stage="prepare_ptbxl_records",
+            completed=index,
+            total=total_records,
+            extra={"record": record, "copied_signal_files": copied_signal_files},
+            force=index == total_records,
+        )
 
     return {
         "record_count": len(records),
@@ -232,7 +267,12 @@ def prepare_ptbxl_records(
     }
 
 
-def attach_generated_images(*, input_folder: Path, output_folder: Path) -> dict[str, Any]:
+def attach_generated_images(
+    *,
+    input_folder: Path,
+    output_folder: Path,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     image_extensions = {".png", ".jpg", ".jpeg"}
     image_files = sorted(
         [path for path in input_folder.rglob("*") if path.is_file() and path.suffix.lower() in image_extensions]
@@ -244,7 +284,8 @@ def attach_generated_images(*, input_folder: Path, output_folder: Path) -> dict[
 
     records = find_records(input_folder)
     copied_files = 0
-    for record in records:
+    total_records = len(records)
+    for index, record in enumerate(records, start=1):
         record_image_files = sorted(record_to_image_files.get(record, []))
         input_header_file = input_folder / f"{record}.hea"
         output_header_file = output_folder / f"{record}.hea"
@@ -271,6 +312,14 @@ def attach_generated_images(*, input_folder: Path, output_folder: Path) -> dict[
                     target_image.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source_image, target_image)
                     copied_files += 1
+        _report_progress(
+            progress_callback,
+            stage="attach_generated_images",
+            completed=index,
+            total=total_records,
+            extra={"record": record, "image_count": len(record_image_files), "copied_files": copied_files},
+            force=index == total_records,
+        )
 
     return {
         "record_count": len(records),
@@ -285,9 +334,12 @@ def densify_plotted_pixels(
     folder: Path,
     resample_factor: int,
     include_augmented: bool = True,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     processed = 0
-    for file_path in sorted(folder.rglob("*.json")):
+    json_paths = sorted(folder.rglob("*.json"))
+    total_json_files = len(json_paths)
+    for file_path in json_paths:
         data = json.loads(file_path.read_text(encoding="utf-8"))
         keys_to_process = ["leads"]
         if include_augmented and "leads_augmented" in data:
@@ -308,6 +360,14 @@ def densify_plotted_pixels(
                 lead["dense_plotted_pixels"] = new_pixels.tolist()
         file_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         processed += 1
+        _report_progress(
+            progress_callback,
+            stage="densify_plotted_pixels",
+            completed=processed,
+            total=total_json_files,
+            extra={"file": str(file_path)},
+            force=processed == total_json_files,
+        )
 
     return {
         "json_files_processed": processed,
@@ -400,6 +460,7 @@ def create_nnunet_dataset(
     rotate_image: bool,
     plotted_pixels_key: str,
     no_split: bool,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     if no_split:
         data_groups = {"imagesTr": [path for path in input_data.rglob("*") if path.is_file()], "imagesTv": [], "imagesTs": []}
@@ -422,20 +483,40 @@ def create_nnunet_dataset(
     for group_name, file_paths in data_groups.items():
         target_dir = output_folder / group_name
         target_dir.mkdir(parents=True, exist_ok=True)
-        for file_path in file_paths:
+        total_files = len(file_paths)
+        for index, file_path in enumerate(file_paths, start=1):
             _transfer_file(file_path, target_dir, move)
+            _report_progress(
+                progress_callback,
+                stage="create_nnunet_dataset.transfer",
+                completed=index,
+                total=total_files,
+                extra={"group": group_name, "file": file_path.name},
+                force=index == total_files,
+            )
 
     if rgba_to_rgb or rotate_image:
         for folder in ("imagesTr", "imagesTv", "imagesTs"):
             png_paths = sorted((output_folder / folder).glob("*.png"))
+            total_pngs = len(png_paths)
             _convert_images(png_paths, rotate_image=rotate_image, rgba_to_rgb=rgba_to_rgb)
+            _report_progress(
+                progress_callback,
+                stage="create_nnunet_dataset.convert",
+                completed=total_pngs,
+                total=total_pngs,
+                extra={"group": folder},
+                force=True,
+            )
 
     if mask:
         for folder in ("imagesTr", "imagesTv", "imagesTs"):
             old_folder_path = output_folder / folder
             new_folder_path = output_folder / folder.replace("imagesT", "labelsT")
             new_folder_path.mkdir(parents=True, exist_ok=True)
-            for json_path in sorted(old_folder_path.glob("*.json")):
+            json_paths = sorted(old_folder_path.glob("*.json"))
+            total_jsons = len(json_paths)
+            for index, json_path in enumerate(json_paths, start=1):
                 mask_path = new_folder_path / json_path.name.replace("_0000.json", ".png")
                 _create_mask_from_json(
                     json_path=json_path,
@@ -443,6 +524,14 @@ def create_nnunet_dataset(
                     rgb=gray_to_rgb,
                     multilabel=mask_multilabel,
                     plotted_pixels_key=plotted_pixels_key,
+                )
+                _report_progress(
+                    progress_callback,
+                    stage="create_nnunet_dataset.mask",
+                    completed=index,
+                    total=total_jsons,
+                    extra={"group": folder, "file": json_path.name},
+                    force=index == total_jsons,
                 )
 
     num_training = len(list((output_folder / "imagesTr").glob("*.png")))

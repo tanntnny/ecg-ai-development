@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -150,6 +151,23 @@ def build_missing_generator_dir_message(repo_dir: Path, generator_dir: Path) -> 
     )
 
 
+def count_generated_image_artifacts(folder: Path) -> dict[str, int]:
+    if not folder.exists():
+        return {"png_files": 0, "json_files": 0, "total_files": 0}
+    png_files = 0
+    json_files = 0
+    total_files = 0
+    for _, _, files in os.walk(folder):
+        for filename in files:
+            total_files += 1
+            suffix = Path(filename).suffix.lower()
+            if suffix == ".json":
+                json_files += 1
+            elif suffix in {".png", ".jpg", ".jpeg"}:
+                png_files += 1
+    return {"png_files": png_files, "json_files": json_files, "total_files": total_files}
+
+
 def run(cfg: Any) -> None:
     console = Console()
     project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
@@ -246,6 +264,33 @@ def run(cfg: Any) -> None:
     sl_database_file = optional_manifest_path("sl_database_file")
     sl_mapping_file = optional_manifest_path("sl_mapping_file")
 
+    def dataset_progress_logger(stage_name: str, label: str):
+        def callback(payload: dict[str, Any]) -> None:
+            completed = int(payload.get("completed", 0))
+            total = int(payload.get("total", 0))
+            percent = payload.get("percent")
+            message = f"{label}: {completed}/{total}"
+            if percent is not None:
+                message += f" ({percent}%)"
+            tracker.update_stage(
+                stage_name,
+                result={"progress": payload},
+                message=message,
+            )
+
+        return callback
+
+    def generator_heartbeat() -> None:
+        counts = count_generated_image_artifacts(generated_images_dir)
+        tracker.update_stage(
+            "generate_images",
+            result={"generated_artifacts": counts},
+            message=(
+                "generate_images heartbeat: "
+                f"{counts['png_files']} image files, {counts['json_files']} json files"
+            ),
+        )
+
     prep_info = tracker.run_stage(
         "prepare_ptbxl_records",
         lambda: prepare_ptbxl_records(
@@ -256,6 +301,7 @@ def run(cfg: Any) -> None:
             sl_mapping_file=sl_mapping_file,
             output_folder=prepared_records_dir,
             max_records=max_records,
+            progress_callback=dataset_progress_logger("prepare_ptbxl_records", "prepare_ptbxl_records"),
         ),
         detail={"output_folder": prepared_records_dir},
     )
@@ -270,7 +316,13 @@ def run(cfg: Any) -> None:
     preparation_summary["generator_command"] = shell_join(generator_command)
     tracker.run_stage(
         "generate_images",
-        lambda: run_command(generator_command, cwd=generator_dir),
+        lambda: run_command(
+            generator_command,
+            cwd=generator_dir,
+            stream_output=True,
+            heartbeat_interval_sec=30.0,
+            heartbeat=generator_heartbeat,
+        ),
         detail={"cwd": generator_dir, "command": shell_join(generator_command)},
     )
 
@@ -279,6 +331,7 @@ def run(cfg: Any) -> None:
         lambda: attach_generated_images(
             input_folder=generated_images_dir,
             output_folder=generated_images_dir,
+            progress_callback=dataset_progress_logger("attach_generated_images", "attach_generated_images"),
         ),
         detail={"output_folder": generated_images_dir},
     )
@@ -289,6 +342,7 @@ def run(cfg: Any) -> None:
         lambda: densify_plotted_pixels(
             folder=generated_images_dir,
             resample_factor=resample_factor,
+            progress_callback=dataset_progress_logger("densify_plotted_pixels", "densify_plotted_pixels"),
         ),
         detail={"folder": generated_images_dir, "resample_factor": resample_factor},
     )
@@ -308,6 +362,7 @@ def run(cfg: Any) -> None:
             rotate_image=rotate_image,
             plotted_pixels_key=plotted_pixels_key,
             no_split=no_split,
+            progress_callback=dataset_progress_logger("create_nnunet_dataset", "create_nnunet_dataset"),
         ),
         detail={"output_folder": dataset_output_dir},
     )

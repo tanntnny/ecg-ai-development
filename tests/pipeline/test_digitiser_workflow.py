@@ -464,6 +464,45 @@ def test_prepare_ptbxl_records_respects_max_records(tmp_path: Path) -> None:
     assert not (output_dir / "00000" / "00002_hr.hea").exists()
 
 
+def test_prepare_ptbxl_records_reports_progress(tmp_path: Path) -> None:
+    input_dir = tmp_path / "records500" / "00000"
+    input_dir.mkdir(parents=True)
+    _write_sample_header(input_dir, "00001_hr")
+
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    pd.DataFrame(
+        [
+            {
+                "ecg_id": 1,
+                "recording_date": "2020-01-02 03:04:05",
+                "age": 52,
+                "sex": 0,
+                "height": 175,
+                "weight": 80,
+                "scp_codes": '{"NORM": 100}',
+            }
+        ]
+    ).to_csv(ptbxl_database, index=False)
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    pd.DataFrame([{"code": "NORM", "diagnostic": 1, "diagnostic_class": "NORM"}]).set_index("code").to_csv(ptbxl_mapping)
+
+    events: list[dict[str, object]] = []
+    prepare_ptbxl_records(
+        input_folder=tmp_path / "records500",
+        ptbxl_database_file=ptbxl_database,
+        ptbxl_mapping_file=ptbxl_mapping,
+        sl_database_file=None,
+        sl_mapping_file=None,
+        output_folder=tmp_path / "prepared",
+        progress_callback=events.append,
+    )
+
+    assert events
+    assert events[-1]["stage"] == "prepare_ptbxl_records"
+    assert events[-1]["completed"] == 1
+    assert events[-1]["total"] == 1
+
+
 def test_densify_plotted_pixels_adds_dense_key(tmp_path: Path) -> None:
     sample_json = tmp_path / "sample.json"
     sample_json.write_text(
