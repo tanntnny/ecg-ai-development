@@ -16,7 +16,7 @@ from rich.table import Table
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.pipeline.config import load_preset, merge_stage_config
-from src.pipeline.ecg_digitiser_support import normalize_path, run_command, shell_join, read_json
+from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, run_command, shell_join, read_json
 
 
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
@@ -301,6 +301,34 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         ],
     )
 
+    tracker = StageProgressTracker(
+        work_dir=work_dir,
+        workflow="eval_ecg_digitiser",
+        stage_names=[
+            "collect_input_inventory",
+            "preflight",
+            "stage_selected_inputs",
+            "run_inference",
+            "collect_output_inventory",
+            "write_summary",
+        ],
+        console=console,
+        metadata={
+            "preset_path": preset_path,
+            "repo_dir": repo_dir,
+            "model_dir": model_dir,
+        },
+    )
+
+    tracker.start_stage(
+        "collect_input_inventory",
+        detail={"input_image_dir": input_image_dir},
+    )
+    tracker.complete_stage(
+        "collect_input_inventory",
+        result={"selected_images": int(len(input_inventory_df))},
+    )
+    tracker.start_stage("preflight", detail={"digitize_entrypoint": digitize_entrypoint})
     preflight_df = compute_preflight_table(
         input_image_dir=input_image_dir,
         repo_dir=repo_dir,
@@ -313,12 +341,21 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         "Inference runs in a subprocess, so dependency checks also run in a subprocess using the same interpreter."
     )
     console.print(preflight_df.to_string(index=False))
-    assert_preflight_ready(preflight_df)
+    try:
+        assert_preflight_ready(preflight_df)
+    except Exception as exc:
+        tracker.fail_stage("preflight", exc)
+        raise
+    tracker.complete_stage("preflight", result={"checks": int(len(preflight_df))})
 
-    staged_input_df = stage_selected_inputs(
-        input_inventory_df,
-        run_input_dir=run_input_dir,
-        overwrite=bool(cfg.get("overwrite_run_input", True)),
+    staged_input_df = tracker.run_stage(
+        "stage_selected_inputs",
+        lambda: stage_selected_inputs(
+            input_inventory_df,
+            run_input_dir=run_input_dir,
+            overwrite=bool(cfg.get("overwrite_run_input", True)),
+        ),
+        detail={"run_input_dir": run_input_dir},
     )
 
     if bool(cfg.get("overwrite_run_output", False)) and run_output_dir.exists():
@@ -347,10 +384,18 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     )
 
     started_at = time.time()
-    completed = run_command(command, cwd=repo_dir)
+    completed = tracker.run_stage(
+        "run_inference",
+        lambda: run_command(command, cwd=repo_dir),
+        detail={"command": shell_join(command), "cwd": repo_dir},
+    )
     duration_sec = time.time() - started_at
 
-    output_inventory_df = collect_output_inventory(run_output_dir)
+    output_inventory_df = tracker.run_stage(
+        "collect_output_inventory",
+        lambda: collect_output_inventory(run_output_dir),
+        detail={"run_output_dir": run_output_dir},
+    )
     print_suffix_table(console, output_inventory_df)
 
     summary = {
@@ -369,13 +414,18 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         "duration_sec": float(round(duration_sec, 4)),
         "preflight": preflight_df.to_dict("records"),
     }
-    save_run_artifacts(
-        work_dir=work_dir,
-        input_inventory_df=staged_input_df,
-        preflight_df=preflight_df,
-        output_inventory_df=output_inventory_df,
-        summary=summary,
+    tracker.run_stage(
+        "write_summary",
+        lambda: save_run_artifacts(
+            work_dir=work_dir,
+            input_inventory_df=staged_input_df,
+            preflight_df=preflight_df,
+            output_inventory_df=output_inventory_df,
+            summary=summary,
+        ),
+        detail={"work_dir": work_dir},
     )
+    tracker.complete_run(summary=summary)
     console.print(f"[green]Completed ECG digitizer eval.[/green] Summary: {work_dir / 'run_summary.json'}")
 
 

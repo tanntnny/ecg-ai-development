@@ -15,7 +15,7 @@ from rich.table import Table
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.pipeline.config import load_preset, merge_stage_config
-from src.pipeline.ecg_digitiser_support import normalize_path, run_command, shell_join, write_json
+from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, run_command, shell_join, write_json
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -80,6 +80,25 @@ def build_nnunet_commands(cfg: dict[str, Any]) -> list[list[str]]:
     return commands
 
 
+def build_progress_stage_names(commands: list[list[str]]) -> list[str]:
+    stage_names = ["validate_environment"]
+    train_index = 0
+    for command in commands:
+        executable = command[0]
+        if executable == "nnUNetv2_plan_and_preprocess":
+            stage_names.append("plan_and_preprocess")
+        elif executable == "nnUNetv2_train":
+            fold = command[3] if len(command) > 3 else str(train_index)
+            stage_names.append(f"train_fold_{fold}")
+            train_index += 1
+        elif executable == "nnUNetv2_find_best_configuration":
+            stage_names.append("find_best_configuration")
+        else:
+            stage_names.append(f"command_{len(stage_names)}")
+    stage_names.append("write_summary")
+    return stage_names
+
+
 def run(cfg: dict[str, Any], preset_path: Path) -> None:
     console = Console()
     project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
@@ -117,11 +136,27 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
     ]
     if bool(cfg.get("run_find_best_configuration", True)):
         required_clis.append("nnUNetv2_find_best_configuration")
+    commands = build_nnunet_commands(cfg)
+    stage_names = build_progress_stage_names(commands)
+    tracker = StageProgressTracker(
+        work_dir=work_dir,
+        workflow="train_ecg_digitiser",
+        stage_names=stage_names,
+        console=console,
+        metadata={
+            "dataset_name": dataset_name,
+            "dataset_output_dir": dataset_output_dir,
+            "preset_path": preset_path,
+        },
+    )
+
     missing_clis = [cli for cli in required_clis if shutil.which(cli) is None]
     if missing_clis:
-        raise RuntimeError(f"Missing nnUNet CLIs: {', '.join(missing_clis)}")
+        error = RuntimeError(f"Missing nnUNet CLIs: {', '.join(missing_clis)}")
+        tracker.start_stage("validate_environment", detail={"required_clis": required_clis})
+        tracker.fail_stage("validate_environment", error)
+        raise error
 
-    commands = build_nnunet_commands(cfg)
     table = Table(title="ECG Digitiser Training")
     table.add_column("Field")
     table.add_column("Value")
@@ -138,11 +173,27 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
 
     command_results: list[dict[str, Any]] = []
     started_at = time.time()
-    for command in commands:
+    tracker.run_stage(
+        "validate_environment",
+        lambda: {
+            "required_clis": required_clis,
+            "nnUNet_raw": env["nnUNet_raw"],
+            "nnUNet_preprocessed": env["nnUNet_preprocessed"],
+            "nnUNet_results": env["nnUNet_results"],
+        },
+    )
+
+    command_stage_names = stage_names[1:-1]
+    for command, stage_name in zip(commands, command_stage_names, strict=False):
         command_started = time.time()
-        completed = run_command(command, env=env)
+        completed = tracker.run_stage(
+            stage_name,
+            lambda current_command=command: run_command(current_command, env=env),
+            detail={"command": shell_join(command)},
+        )
         command_results.append(
             {
+                "stage": stage_name,
                 "command": command,
                 "command_text": shell_join(command),
                 "returncode": int(completed.returncode),
@@ -164,8 +215,9 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
         "duration_sec": round(time.time() - started_at, 4),
         "commands": command_results,
     }
-    write_json(work_dir / "run_summary.json", summary)
+    tracker.run_stage("write_summary", lambda: write_json(work_dir / "run_summary.json", summary))
     (work_dir / "commands.json").write_text(json.dumps(command_results, indent=2) + "\n", encoding="utf-8")
+    tracker.complete_run(summary=summary)
     console.print(f"[green]Completed ECG digitiser training.[/green] Summary: {work_dir / 'run_summary.json'}")
 
 

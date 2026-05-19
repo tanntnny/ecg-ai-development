@@ -15,6 +15,7 @@ from rich.console import Console
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.pipeline import download_ecg_digitiser_data as physio_download_module
+from src.pipeline.ecg_digitiser_support import StageProgressTracker
 
 
 KAGGLE_DATASET = "khyeh0719/ptb-xl-dataset"
@@ -185,6 +186,25 @@ def run(cfg: Any) -> None:
         ],
     )
 
+    tracker = StageProgressTracker(
+        work_dir=work_dir,
+        workflow="download_ecg_digitiser_data_kaggle",
+        stage_names=[
+            "download_ptbxl_from_kaggle",
+            "download_ptbxl_plus_labels",
+            "validate_inputs",
+            "write_manifest",
+        ],
+        console=console,
+        summary_filename="source_manifest.json",
+        metadata={
+            "records_subdir": records_subdir,
+            "download_enabled": download_enabled,
+            "overwrite": overwrite,
+            "source": KAGGLE_DATASET,
+        },
+    )
+
     download_summary: dict[str, Any] = {
         "work_dir": str(work_dir),
         "download_enabled": download_enabled,
@@ -198,42 +218,63 @@ def run(cfg: Any) -> None:
         if required["ptbxl_plus_dir"] is not None:
             required["ptbxl_plus_dir"].mkdir(parents=True, exist_ok=True)
 
-        download_summary["records_download"] = _download_ptbxl_from_kaggle(
-            ptbxl_dir=required["ptbxl_dir"],
-            records_input_dir=required["records_input_dir"],
-            records_subdir=records_subdir,
-            work_dir=work_dir,
-            overwrite=overwrite,
+        download_summary["records_download"] = tracker.run_stage(
+            "download_ptbxl_from_kaggle",
+            lambda: _download_ptbxl_from_kaggle(
+                ptbxl_dir=required["ptbxl_dir"],
+                records_input_dir=required["records_input_dir"],
+                records_subdir=records_subdir,
+                work_dir=work_dir,
+                overwrite=overwrite,
+            ),
+            detail={"target_dir": required["ptbxl_dir"], "records_subdir": records_subdir},
         )
 
         if required["sl_database_file"] is not None and required["sl_mapping_file"] is not None:
-            download_summary["downloads"].append(
-                physio_download_module._download_file(
-                    physio_download_module._ptbxl_plus_url(
-                        physio_download_module.PTBXL_PLUS_VERSION,
-                        "labels/12sl_statements.csv",
+            def download_ptbxl_plus_labels() -> list[dict[str, Any]]:
+                return [
+                    physio_download_module._download_file(
+                        physio_download_module._ptbxl_plus_url(
+                            physio_download_module.PTBXL_PLUS_VERSION,
+                            "labels/12sl_statements.csv",
+                        ),
+                        required["sl_database_file"],
+                        overwrite=overwrite,
                     ),
-                    required["sl_database_file"],
-                    overwrite=overwrite,
+                    physio_download_module._download_file(
+                        physio_download_module._ptbxl_plus_url(
+                            physio_download_module.PTBXL_PLUS_VERSION,
+                            "labels/mapping/12slv23ToSNOMED.csv",
+                        ),
+                        required["sl_mapping_file"],
+                        overwrite=overwrite,
+                    ),
+                ]
+
+            download_summary["downloads"].extend(
+                tracker.run_stage(
+                    "download_ptbxl_plus_labels",
+                    download_ptbxl_plus_labels,
+                    detail={"target_dir": required["ptbxl_plus_dir"]},
                 )
             )
-            download_summary["downloads"].append(
-                physio_download_module._download_file(
-                    physio_download_module._ptbxl_plus_url(
-                        physio_download_module.PTBXL_PLUS_VERSION,
-                        "labels/mapping/12slv23ToSNOMED.csv",
-                    ),
-                    required["sl_mapping_file"],
-                    overwrite=overwrite,
-                )
-            )
+        else:
+            tracker.skip_stage("download_ptbxl_plus_labels", detail="ptbxl_plus_dir disabled")
+    else:
+        tracker.skip_stage("download_ptbxl_from_kaggle", detail="download disabled")
+        tracker.skip_stage("download_ptbxl_plus_labels", detail="download disabled")
 
-    missing = physio_download_module._validate_required_paths(required)
-    if missing:
-        raise FileNotFoundError(
-            "Missing required PTB-XL inputs after download/validation:\n"
-            + "\n".join(f"- {name}: {path}" for name, path in missing.items())
-        )
+    tracker.run_stage("validate_inputs", lambda: physio_download_module._assert_required_paths(required))
 
-    manifest_path = physio_download_module._write_manifest(required, work_dir, download_summary)
+    manifest_path = tracker.run_stage(
+        "write_manifest",
+        lambda: physio_download_module._write_manifest(required, work_dir, download_summary),
+        detail={"work_dir": work_dir},
+    )
+    tracker.complete_run(
+        summary={
+            "manifest_path": str(manifest_path),
+            "download_summary": download_summary,
+        }
+    )
     console.print(f"[green]Prepared ECG digitiser source data.[/green] Manifest: {manifest_path}")

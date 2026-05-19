@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from src.evals.ecg_digitiser import resolve_model_dir
-from src.train_digitiser import build_nnunet_commands
+import src.train_digitiser as train_module
+from src.train_digitiser import build_nnunet_commands, build_progress_stage_names
 
 
 def test_build_nnunet_commands_includes_plan_train_and_best_config() -> None:
@@ -45,3 +47,62 @@ def test_resolve_model_dir_prefers_training_summary(tmp_path: Path) -> None:
     )
 
     assert resolved == model_dir.resolve()
+
+
+def test_build_progress_stage_names_reflects_nnunet_commands() -> None:
+    commands = build_nnunet_commands(
+        {
+            "dataset_id": 500,
+            "configuration": "2d",
+            "folds": [0, 2],
+            "run_find_best_configuration": True,
+            "disable_ensembling": True,
+        }
+    )
+
+    assert build_progress_stage_names(commands) == [
+        "validate_environment",
+        "plan_and_preprocess",
+        "train_fold_0",
+        "train_fold_2",
+        "find_best_configuration",
+        "write_summary",
+    ]
+
+
+def test_train_run_writes_progress_summary(tmp_path: Path, monkeypatch) -> None:
+    dataset_output_dir = tmp_path / "Dataset500_Signals"
+    dataset_output_dir.mkdir(parents=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+    work_dir = tmp_path / "train"
+
+    monkeypatch.setattr(train_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    def fake_run_command(command, env=None):
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(train_module, "run_command", fake_run_command)
+
+    cfg = {
+        "dataset_id": 500,
+        "dataset_name": "Dataset500_Signals",
+        "dataset_output_dir": str(dataset_output_dir),
+        "work_dir": str(work_dir),
+        "folds": [0],
+        "run_find_best_configuration": True,
+        "disable_ensembling": True,
+    }
+
+    train_module.run(cfg, preset_path=tmp_path / "preset.toml")
+
+    progress = json.loads((work_dir / "progress.json").read_text(encoding="utf-8"))
+    summary = json.loads((work_dir / "run_summary.json").read_text(encoding="utf-8"))
+    assert progress["status"] == "completed"
+    assert [stage["name"] for stage in progress["stages"]] == [
+        "validate_environment",
+        "plan_and_preprocess",
+        "train_fold_0",
+        "find_best_configuration",
+        "write_summary",
+    ]
+    assert len(summary["commands"]) == 3

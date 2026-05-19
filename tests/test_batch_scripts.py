@@ -33,6 +33,8 @@ def test_prepare_batch_script_checks_for_generator_dir() -> None:
 
     assert "external/ECG-Digitiser/ecg-image-generator" in script_text
     assert "git submodule update --init --recursive" in script_text
+    assert "build_missing_scispacy_message" in script_text
+    assert "generator_args_require_scispacy" in script_text
 
 
 def test_gitmodules_tracks_ecg_digitiser_submodule() -> None:

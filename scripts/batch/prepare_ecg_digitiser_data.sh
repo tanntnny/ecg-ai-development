@@ -39,4 +39,48 @@ fi
 source "$REPO_ROOT/scripts/slurm/common.sh"
 source "$REPO_ROOT/scripts/slurm/hf.sh"
 
+if ! "$PYTHON_BIN" - "$REPO_ROOT" "$PRESET_PATH" <<'PY'; then
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+repo_root = Path(sys.argv[1]).resolve()
+preset_path = Path(sys.argv[2]).resolve()
+sys.path.insert(0, str(repo_root))
+
+from src.pipeline.config import load_preset, merge_stage_config
+from src.pipeline.prepare_ecg_digitiser_data import (
+    build_missing_scispacy_message,
+    check_scispacy_model_available,
+    generator_args_require_scispacy,
+)
+
+preset = load_preset(preset_path)
+preset["_path"] = str(preset_path)
+pipeline_cfg = merge_stage_config(preset, "prepare_ecg_digitiser_data")
+generator_python = str(pipeline_cfg.get("generator_python", "python"))
+generator_cfg = pipeline_cfg.get("generator", {})
+generator_args = [str(arg) for arg in generator_cfg.get("args", [])]
+
+if not generator_args_require_scispacy(generator_args):
+    raise SystemExit(0)
+
+ok, detail = check_scispacy_model_available(generator_python)
+if ok:
+    raise SystemExit(0)
+
+print(
+    build_missing_scispacy_message(
+        generator_python=generator_python,
+        generator_args=generator_args,
+        detail=detail,
+    ),
+    file=sys.stderr,
+)
+raise SystemExit(1)
+PY
+  exit 1
+fi
+
 "$PYTHON_BIN" src/pipeline.py prepare_ecg_digitiser_data --preset "$PRESET_PATH"

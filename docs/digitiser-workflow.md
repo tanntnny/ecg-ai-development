@@ -36,6 +36,13 @@ Before running the digitiser prepare stage on a fresh environment, install the u
 bash scripts/install_project_requirements.sh
 ```
 
+The default prepare preset uses `--fully_random`, which can trigger handwritten-text augmentation inside the upstream generator. Install the SciSpaCy model in the same environment before submitting the prepare job:
+
+```bash
+PYTHON_BIN=python INSTALL_ROOT_REQUIREMENTS=1 INSTALL_DIGITISER_REQUIREMENTS=1 INSTALL_SCISPACY_MODEL=1 bash scripts/install_project_requirements.sh
+python -c "import spacy; spacy.load('en_core_sci_sm'); print('OK')"
+```
+
 The wrapper defaults to `conf/presets/ecg-digitiser-download.toml` and writes:
 
 ```text
@@ -104,6 +111,7 @@ python tools/dev.py logs latest
 - The Kaggle-backed downloader stages PTB-XL from `khyeh0719/ptb-xl-dataset` and still fetches PTB-XL+ label CSVs from PhysioNet.
 - The Kaggle-backed downloader requires either `KAGGLE_CONFIG_DIR` or `KAGGLE_USERNAME` plus `KAGGLE_KEY`.
 - The synthetic image generator may run in a different Python environment from this repo. Set `generator_python` in the prepare preset accordingly.
+- The default prepare preset includes `--fully_random`, which means handwritten text may be enabled even without `--hw_text`; that path requires the SciSpaCy model `en_core_sci_sm`.
 - `external/ECG-Digitiser` is a tracked git submodule. Fresh checkouts must run `git submodule update --init --recursive` before the prepare/train workflows.
 - nnUNet CLIs must already be installed and on `PATH` for `train_digitiser.py`.
 - The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.

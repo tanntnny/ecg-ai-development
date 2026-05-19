@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,13 @@ from src.pipeline.ecg_digitiser_support import (
 )
 
 
+SCISPACY_MODEL_NAME = "en_core_sci_sm"
+SCISPACY_INSTALL_URL = (
+    "https://s3-us-west-2.amazonaws.com/ai2-s2-scispacy/releases/v0.5.3/en_core_sci_sm-0.5.3.tar.gz"
+)
+HANDWRITING_TRIGGER_FLAGS = {"--fully_random", "--hw_text"}
+
+
 def build_generator_command(
     *,
     generator_python: str,
@@ -41,6 +49,89 @@ def build_generator_command(
         str(output_dir),
         *[str(arg) for arg in extra_args],
     ]
+
+
+def generator_args_require_scispacy(generator_args: list[str]) -> bool:
+    return any(str(arg) in HANDWRITING_TRIGGER_FLAGS for arg in generator_args)
+
+
+def describe_handwriting_trigger(generator_args: list[str]) -> str:
+    args = {str(arg) for arg in generator_args}
+    if "--fully_random" in args:
+        return "--fully_random can randomly enable handwritten-text augmentation."
+    return "--hw_text explicitly enables handwritten-text augmentation."
+
+
+def build_scispacy_install_command(generator_python: str) -> str:
+    return (
+        f"PYTHON_BIN={generator_python} INSTALL_ROOT_REQUIREMENTS=1 "
+        "INSTALL_DIGITISER_REQUIREMENTS=1 INSTALL_SCISPACY_MODEL=1 "
+        "bash scripts/install_project_requirements.sh"
+    )
+
+
+def build_scispacy_verify_command(generator_python: str) -> str:
+    return f'{generator_python} -c "import spacy; spacy.load(\'{SCISPACY_MODEL_NAME}\'); print(\'OK\')"'
+
+
+def check_scispacy_model_available(generator_python: str) -> tuple[bool, str]:
+    try:
+        completed = subprocess.run(
+            [
+                generator_python,
+                "-c",
+                (
+                    "import spacy; "
+                    f"spacy.load('{SCISPACY_MODEL_NAME}'); "
+                    "print('OK')"
+                ),
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+    except FileNotFoundError as exc:
+        return False, str(exc)
+
+    detail = (completed.stderr or completed.stdout or "").strip()
+    if completed.returncode == 0:
+        return True, detail or "OK"
+    return False, detail or f"Unable to load {SCISPACY_MODEL_NAME}."
+
+
+def build_missing_scispacy_message(
+    *,
+    generator_python: str,
+    generator_args: list[str],
+    detail: str,
+) -> str:
+    return "\n".join(
+        [
+            f"Missing required SciSpaCy model: {SCISPACY_MODEL_NAME}",
+            describe_handwriting_trigger(generator_args),
+            "Install the prepare-stage dependencies in the same environment used for generator_python:",
+            build_scispacy_install_command(generator_python),
+            "Verify the model is available before rerunning the prepare job:",
+            build_scispacy_verify_command(generator_python),
+            f"Install source: {SCISPACY_INSTALL_URL}",
+            f"Detail: {detail}",
+        ]
+    )
+
+
+def ensure_generator_prerequisites(generator_python: str, generator_args: list[str]) -> None:
+    if not generator_args_require_scispacy(generator_args):
+        return
+    ok, detail = check_scispacy_model_available(generator_python)
+    if ok:
+        return
+    raise RuntimeError(
+        build_missing_scispacy_message(
+            generator_python=generator_python,
+            generator_args=generator_args,
+            detail=detail,
+        )
+    )
 
 
 def build_missing_generator_dir_message(repo_dir: Path, generator_dir: Path) -> str:
@@ -91,6 +182,7 @@ def run(cfg: Any) -> None:
 
     generator_cfg = getattr(pipeline_cfg, "generator", None)
     generator_args = [str(arg) for arg in getattr(generator_cfg, "args", [])] if generator_cfg is not None else []
+    ensure_generator_prerequisites(generator_python, generator_args)
 
     dataset_cfg = getattr(pipeline_cfg, "dataset", None)
     move = bool(getattr(dataset_cfg, "move", False)) if dataset_cfg is not None else False

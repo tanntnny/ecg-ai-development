@@ -369,9 +369,19 @@ def test_prepare_pipeline_allows_manifest_without_ptbxl_plus_files(
 
     prepare_module.run(cfg)
 
+    progress = json.loads((work_dir / "progress.json").read_text(encoding="utf-8"))
     assert observed["sl_database_file"] is None
     assert observed["sl_mapping_file"] is None
     assert (work_dir / "run_summary.json").is_file()
+    assert progress["status"] == "completed"
+    assert [stage["name"] for stage in progress["stages"]] == [
+        "prepare_ptbxl_records",
+        "generate_images",
+        "attach_generated_images",
+        "densify_plotted_pixels",
+        "create_nnunet_dataset",
+        "write_summary",
+    ]
 
 
 def test_prepare_pipeline_missing_generator_dir_reports_submodule_remediation(tmp_path: Path) -> None:
@@ -413,3 +423,60 @@ def test_prepare_pipeline_missing_generator_dir_reports_submodule_remediation(tm
     message = str(excinfo.value)
     assert str(repo_dir / "ecg-image-generator") in message
     assert "https://github.com/felixkrones/ECG-Digitiser.git" in message
+
+
+def test_generator_args_require_scispacy_for_fully_random_and_hw_text() -> None:
+    assert prepare_module.generator_args_require_scispacy(["--fully_random"]) is True
+    assert prepare_module.generator_args_require_scispacy(["--hw_text"]) is True
+    assert prepare_module.generator_args_require_scispacy(["--print_header", "--lead_bbox"]) is False
+
+
+def test_prepare_pipeline_missing_scispacy_model_reports_install_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_manifest = tmp_path / "source_manifest.json"
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    records_input_dir = tmp_path / "records500"
+    records_input_dir.mkdir()
+    ptbxl_database.write_text("ecg_id,strat_fold\n1,1\n", encoding="utf-8")
+    ptbxl_mapping.write_text("code,diagnostic,diagnostic_class\nNORM,1,NORM\n", encoding="utf-8")
+    source_manifest.write_text(
+        json.dumps(
+            {
+                "records_input_dir": str(records_input_dir.resolve()),
+                "ptbxl_database_file": str(ptbxl_database.resolve()),
+                "ptbxl_mapping_file": str(ptbxl_mapping.resolve()),
+                "sl_database_file": None,
+                "sl_mapping_file": None,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "ecg-image-generator").mkdir(parents=True)
+    monkeypatch.setattr(
+        prepare_module,
+        "check_scispacy_model_available",
+        lambda generator_python: (False, "OSError: [E050] Can't find model 'en_core_sci_sm'."),
+    )
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_manifest=str(source_manifest),
+            repo_dir=str(repo_dir),
+            work_dir=str(tmp_path / "outputs" / "prepare"),
+            generator_python="python",
+            generator=SimpleNamespace(args=["--fully_random"]),
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="INSTALL_SCISPACY_MODEL=1") as excinfo:
+        prepare_module.run(cfg)
+
+    message = str(excinfo.value)
+    assert "--fully_random can randomly enable handwritten-text augmentation." in message
+    assert "python -c \"import spacy; spacy.load('en_core_sci_sm'); print('OK')\"" in message

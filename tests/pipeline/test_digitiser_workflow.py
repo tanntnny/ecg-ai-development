@@ -70,10 +70,19 @@ def test_download_ecg_digitiser_data_writes_manifest(tmp_path: Path, monkeypatch
     download_module.run(cfg)
 
     manifest = json.loads((work_dir / "source_manifest.json").read_text(encoding="utf-8"))
+    progress = json.loads((work_dir / "progress.json").read_text(encoding="utf-8"))
     assert manifest["validated"] is True
     assert manifest["records_input_dir"] == str((ptbxl_dir / "records500").resolve())
     assert manifest["download_summary"]["download_enabled"] is True
     assert manifest["download_summary"]["records_download"]["record_count"] == 1
+    assert progress["status"] == "completed"
+    assert [stage["name"] for stage in progress["stages"]] == [
+        "download_ptbxl_metadata",
+        "download_ptbxl_plus_labels",
+        "download_records",
+        "validate_inputs",
+        "write_manifest",
+    ]
 
 
 def test_download_ecg_digitiser_data_allows_ptbxl_only_manifest(tmp_path: Path, monkeypatch) -> None:
@@ -114,11 +123,14 @@ def test_download_ecg_digitiser_data_allows_ptbxl_only_manifest(tmp_path: Path, 
     download_module.run(cfg)
 
     manifest = json.loads((work_dir / "source_manifest.json").read_text(encoding="utf-8"))
+    progress = json.loads((work_dir / "progress.json").read_text(encoding="utf-8"))
     assert manifest["validated"] is True
     assert manifest["ptbxl_plus_dir"] is None
     assert manifest["sl_database_file"] is None
     assert manifest["sl_mapping_file"] is None
     assert len(manifest["download_summary"]["downloads"]) == 2
+    stage_status = {stage["name"]: stage["status"] for stage in progress["stages"]}
+    assert stage_status["download_ptbxl_plus_labels"] == "skipped"
 
 
 def test_filter_record_index_keeps_only_requested_subdir() -> None:
@@ -219,11 +231,19 @@ def test_download_ecg_digitiser_data_kaggle_writes_manifest(tmp_path: Path, monk
     kaggle_download_module.run(cfg)
 
     manifest = json.loads((work_dir / "source_manifest.json").read_text(encoding="utf-8"))
+    progress = json.loads((work_dir / "progress.json").read_text(encoding="utf-8"))
     assert manifest["validated"] is True
     assert manifest["records_input_dir"] == str((ptbxl_dir / "records500").resolve())
     assert manifest["download_summary"]["source"] == "kaggle"
     assert manifest["download_summary"]["records_download"]["record_count"] == 1
     assert (ptbxl_dir / "records500" / "00000" / "00001_hr.dat").is_file()
+    assert progress["status"] == "completed"
+    assert [stage["name"] for stage in progress["stages"]] == [
+        "download_ptbxl_from_kaggle",
+        "download_ptbxl_plus_labels",
+        "validate_inputs",
+        "write_manifest",
+    ]
 
 
 def test_download_ecg_digitiser_data_kaggle_creates_temp_config_from_env(tmp_path: Path, monkeypatch) -> None:
