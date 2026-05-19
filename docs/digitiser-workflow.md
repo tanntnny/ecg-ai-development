@@ -121,6 +121,10 @@ python tools/dev.py logs latest
 ## Main Artifacts
 
 - `outputs/ecg-digitiser-data/source_manifest.json`: downloaded and validated PTB-XL/PTB-XL+ source layout
+- `outputs/ecg-digitiser-data/progress.json`: incremental download progress and current stage
+- `outputs/ecg-digitiser-prepare/progress.json`: incremental prepare progress and current stage
 - `outputs/ecg-digitiser-prepare/run_summary.json`: preparation summary
+- `outputs/ecg-digitiser-train/progress.json`: incremental nnUNet training progress and current stage
 - `outputs/ecg-digitiser-train/run_summary.json`: nnUNet training summary
+- `outputs/ecg-digitiser-nnunet/progress.json`: incremental inference progress and current stage
 - `outputs/ecg-digitiser-nnunet/run_summary.json`: inference summary

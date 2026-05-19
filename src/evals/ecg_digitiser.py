@@ -329,19 +329,19 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         result={"selected_images": int(len(input_inventory_df))},
     )
     tracker.start_stage("preflight", detail={"digitize_entrypoint": digitize_entrypoint})
-    preflight_df = compute_preflight_table(
-        input_image_dir=input_image_dir,
-        repo_dir=repo_dir,
-        model_dir=model_dir,
-        model_results_dir=model_results_dir,
-        digitize_entrypoint=digitize_entrypoint,
-    )
-    console.print("[bold]Preflight[/bold]")
-    console.print(
-        "Inference runs in a subprocess, so dependency checks also run in a subprocess using the same interpreter."
-    )
-    console.print(preflight_df.to_string(index=False))
     try:
+        preflight_df = compute_preflight_table(
+            input_image_dir=input_image_dir,
+            repo_dir=repo_dir,
+            model_dir=model_dir,
+            model_results_dir=model_results_dir,
+            digitize_entrypoint=digitize_entrypoint,
+        )
+        console.print("[bold]Preflight[/bold]")
+        console.print(
+            "Inference runs in a subprocess, so dependency checks also run in a subprocess using the same interpreter."
+        )
+        console.print(preflight_df.to_string(index=False))
         assert_preflight_ready(preflight_df)
     except Exception as exc:
         tracker.fail_stage("preflight", exc)

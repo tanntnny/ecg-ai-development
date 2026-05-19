@@ -17,6 +17,7 @@ from src.pipeline.ecg_digitiser_dataset import (
     prepare_ptbxl_records,
 )
 from src.pipeline.ecg_digitiser_support import (
+    StageProgressTracker,
     default_python,
     normalize_path,
     read_json,
@@ -207,6 +208,26 @@ def run(cfg: Any) -> None:
         table.add_row(field, str(value))
     console.print(table)
 
+    tracker = StageProgressTracker(
+        work_dir=work_dir,
+        workflow="prepare_ecg_digitiser_data",
+        stage_names=[
+            "prepare_ptbxl_records",
+            "generate_images",
+            "attach_generated_images",
+            "densify_plotted_pixels",
+            "create_nnunet_dataset",
+            "write_summary",
+        ],
+        console=console,
+        metadata={
+            "source_manifest": source_manifest,
+            "repo_dir": repo_dir,
+            "generator_python": generator_python,
+            "max_records": max_records,
+        },
+    )
+
     preparation_summary: dict[str, Any] = {
         "source_manifest": str(source_manifest),
         "repo_dir": str(repo_dir),
@@ -225,14 +246,18 @@ def run(cfg: Any) -> None:
     sl_database_file = optional_manifest_path("sl_database_file")
     sl_mapping_file = optional_manifest_path("sl_mapping_file")
 
-    prep_info = prepare_ptbxl_records(
-        input_folder=Path(manifest["records_input_dir"]),
-        ptbxl_database_file=Path(manifest["ptbxl_database_file"]),
-        ptbxl_mapping_file=Path(manifest["ptbxl_mapping_file"]),
-        sl_database_file=sl_database_file,
-        sl_mapping_file=sl_mapping_file,
-        output_folder=prepared_records_dir,
-        max_records=max_records,
+    prep_info = tracker.run_stage(
+        "prepare_ptbxl_records",
+        lambda: prepare_ptbxl_records(
+            input_folder=Path(manifest["records_input_dir"]),
+            ptbxl_database_file=Path(manifest["ptbxl_database_file"]),
+            ptbxl_mapping_file=Path(manifest["ptbxl_mapping_file"]),
+            sl_database_file=sl_database_file,
+            sl_mapping_file=sl_mapping_file,
+            output_folder=prepared_records_dir,
+            max_records=max_records,
+        ),
+        detail={"output_folder": prepared_records_dir},
     )
     preparation_summary["prepare_ptbxl_records"] = prep_info
 
@@ -243,35 +268,52 @@ def run(cfg: Any) -> None:
         extra_args=generator_args,
     )
     preparation_summary["generator_command"] = shell_join(generator_command)
-    run_command(generator_command, cwd=generator_dir)
+    tracker.run_stage(
+        "generate_images",
+        lambda: run_command(generator_command, cwd=generator_dir),
+        detail={"cwd": generator_dir, "command": shell_join(generator_command)},
+    )
 
-    attach_info = attach_generated_images(
-        input_folder=generated_images_dir,
-        output_folder=generated_images_dir,
+    attach_info = tracker.run_stage(
+        "attach_generated_images",
+        lambda: attach_generated_images(
+            input_folder=generated_images_dir,
+            output_folder=generated_images_dir,
+        ),
+        detail={"output_folder": generated_images_dir},
     )
     preparation_summary["attach_generated_images"] = attach_info
 
-    densify_info = densify_plotted_pixels(
-        folder=generated_images_dir,
-        resample_factor=resample_factor,
+    densify_info = tracker.run_stage(
+        "densify_plotted_pixels",
+        lambda: densify_plotted_pixels(
+            folder=generated_images_dir,
+            resample_factor=resample_factor,
+        ),
+        detail={"folder": generated_images_dir, "resample_factor": resample_factor},
     )
     preparation_summary["densify_plotted_pixels"] = densify_info
 
-    dataset_info = create_nnunet_dataset(
-        input_data=generated_images_dir,
-        database_file=Path(manifest["ptbxl_database_file"]),
-        output_folder=dataset_output_dir,
-        move=move,
-        mask=mask,
-        mask_multilabel=mask_multilabel,
-        rgba_to_rgb=rgba_to_rgb,
-        gray_to_rgb=gray_to_rgb,
-        rotate_image=rotate_image,
-        plotted_pixels_key=plotted_pixels_key,
-        no_split=no_split,
+    dataset_info = tracker.run_stage(
+        "create_nnunet_dataset",
+        lambda: create_nnunet_dataset(
+            input_data=generated_images_dir,
+            database_file=Path(manifest["ptbxl_database_file"]),
+            output_folder=dataset_output_dir,
+            move=move,
+            mask=mask,
+            mask_multilabel=mask_multilabel,
+            rgba_to_rgb=rgba_to_rgb,
+            gray_to_rgb=gray_to_rgb,
+            rotate_image=rotate_image,
+            plotted_pixels_key=plotted_pixels_key,
+            no_split=no_split,
+        ),
+        detail={"output_folder": dataset_output_dir},
     )
     preparation_summary["create_nnunet_dataset"] = dataset_info
 
     summary_path = work_dir / "run_summary.json"
-    write_json(summary_path, preparation_summary)
+    tracker.run_stage("write_summary", lambda: write_json(summary_path, preparation_summary), detail={"path": summary_path})
+    tracker.complete_run(summary=preparation_summary)
     console.print(f"[green]Completed ECG digitiser preparation.[/green] Summary: {summary_path}")
