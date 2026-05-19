@@ -4,7 +4,7 @@
 #SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=16
+#SBATCH --cpus-per-task=64
 #SBATCH --mem=64G
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/%x-%j.out
@@ -38,6 +38,9 @@ fi
 
 source "$REPO_ROOT/scripts/slurm/common.sh"
 source "$REPO_ROOT/scripts/slurm/hf.sh"
+
+export ECG_DIGITISER_GENERATOR_PARALLEL="${ECG_DIGITISER_GENERATOR_PARALLEL:-1}"
+export ECG_DIGITISER_GENERATOR_WORKERS="${ECG_DIGITISER_GENERATOR_WORKERS:-${SLURM_CPUS_PER_TASK:-64}}"
 
 if ! "$PYTHON_BIN" src/check_ecg_digitiser_prepare_env.py --preset "$PRESET_PATH"; then
   exit 1

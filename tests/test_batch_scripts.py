@@ -31,9 +31,12 @@ def test_prepare_batch_script_checks_for_generator_dir() -> None:
     script_path = BATCH_DIR / "prepare_ecg_digitiser_data.sh"
     script_text = script_path.read_text(encoding="utf-8")
 
+    assert "#SBATCH --cpus-per-task=64" in script_text
     assert "external/ECG-Digitiser/ecg-image-generator" in script_text
     assert "git submodule update --init --recursive" in script_text
     assert "src/check_ecg_digitiser_prepare_env.py" in script_text
+    assert 'ECG_DIGITISER_GENERATOR_PARALLEL="${ECG_DIGITISER_GENERATOR_PARALLEL:-1}"' in script_text
+    assert 'ECG_DIGITISER_GENERATOR_WORKERS="${ECG_DIGITISER_GENERATOR_WORKERS:-${SLURM_CPUS_PER_TASK:-64}}"' in script_text
 
 
 def test_gitmodules_tracks_ecg_digitiser_submodule() -> None:

@@ -53,6 +53,25 @@ def build_generator_command(
     ]
 
 
+def with_parallel_generator_args(
+    generator_args: list[str],
+    *,
+    enable_parallel: bool,
+    num_workers: int | None,
+) -> list[str]:
+    args = [str(arg) for arg in generator_args]
+    if not enable_parallel:
+        return args
+
+    if "--run_in_parallel" not in args:
+        args.append("--run_in_parallel")
+
+    if num_workers is not None and num_workers > 0 and "--num_workers" not in args:
+        args.extend(["--num_workers", str(num_workers)])
+
+    return args
+
+
 def generator_args_require_scispacy(generator_args: list[str]) -> bool:
     return any(str(arg) in HANDWRITING_TRIGGER_FLAGS for arg in generator_args)
 
@@ -201,6 +220,19 @@ def run(cfg: Any) -> None:
 
     generator_cfg = getattr(pipeline_cfg, "generator", None)
     generator_args = [str(arg) for arg in getattr(generator_cfg, "args", [])] if generator_cfg is not None else []
+    parallel_requested = str(os.environ.get("ECG_DIGITISER_GENERATOR_PARALLEL", "")).strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    parallel_workers_text = str(os.environ.get("ECG_DIGITISER_GENERATOR_WORKERS", "")).strip()
+    parallel_workers = int(parallel_workers_text) if parallel_workers_text else None
+    generator_args = with_parallel_generator_args(
+        generator_args,
+        enable_parallel=parallel_requested,
+        num_workers=parallel_workers,
+    )
     ensure_generator_prerequisites(generator_python, generator_args)
 
     dataset_cfg = getattr(pipeline_cfg, "dataset", None)
@@ -221,6 +253,8 @@ def run(cfg: Any) -> None:
         ("Generated Images Dir", generated_images_dir),
         ("Dataset Output Dir", dataset_output_dir),
         ("Generator Python", generator_python),
+        ("Generator Parallel", parallel_requested),
+        ("Generator Workers", parallel_workers if parallel_requested else "<preset/default>"),
         ("Max Records", max_records if max_records is not None else "<all>"),
     ]:
         table.add_row(field, str(value))
@@ -242,6 +276,8 @@ def run(cfg: Any) -> None:
             "source_manifest": source_manifest,
             "repo_dir": repo_dir,
             "generator_python": generator_python,
+            "generator_parallel": parallel_requested,
+            "generator_workers": parallel_workers,
             "max_records": max_records,
         },
     )

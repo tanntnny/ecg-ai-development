@@ -428,6 +428,84 @@ def test_prepare_pipeline_missing_generator_dir_reports_submodule_remediation(tm
     assert "https://github.com/felixkrones/ECG-Digitiser.git" in message
 
 
+def test_prepare_pipeline_adds_parallel_generator_flags_from_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_manifest = tmp_path / "source_manifest.json"
+    ptbxl_database = tmp_path / "ptbxl_database.csv"
+    ptbxl_mapping = tmp_path / "scp_statements.csv"
+    records_input_dir = tmp_path / "records500"
+    records_input_dir.mkdir()
+    ptbxl_database.write_text("ecg_id,strat_fold\n1,1\n", encoding="utf-8")
+    ptbxl_mapping.write_text("code,diagnostic,diagnostic_class\nNORM,1,NORM\n", encoding="utf-8")
+    source_manifest.write_text(
+        json.dumps(
+            {
+                "records_input_dir": str(records_input_dir.resolve()),
+                "ptbxl_database_file": str(ptbxl_database.resolve()),
+                "ptbxl_mapping_file": str(ptbxl_mapping.resolve()),
+                "sl_database_file": None,
+                "sl_mapping_file": None,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "ecg-image-generator").mkdir(parents=True)
+    work_dir = tmp_path / "outputs" / "prepare"
+    prepared_records_dir = work_dir / "records500_prepared"
+    generated_images_dir = work_dir / "records500_prepared_w_images"
+    dataset_output_dir = work_dir / "Dataset500_Signals"
+
+    observed: dict[str, object] = {}
+
+    monkeypatch.setenv("ECG_DIGITISER_GENERATOR_PARALLEL", "1")
+    monkeypatch.setenv("ECG_DIGITISER_GENERATOR_WORKERS", "64")
+    monkeypatch.setattr(prepare_module, "ensure_generator_prerequisites", lambda generator_python, generator_args: None)
+
+    def fake_prepare_ptbxl_records(**kwargs):
+        prepared_records_dir.mkdir(parents=True, exist_ok=True)
+        return {"record_count": 0}
+
+    def fake_run_command(command, **kwargs):
+        observed["command"] = command
+        generated_images_dir.mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(prepare_module, "prepare_ptbxl_records", fake_prepare_ptbxl_records)
+    monkeypatch.setattr(prepare_module, "run_command", fake_run_command)
+    monkeypatch.setattr(prepare_module, "attach_generated_images", lambda **kwargs: {"record_count": 0})
+    monkeypatch.setattr(prepare_module, "densify_plotted_pixels", lambda **kwargs: {"json_files_processed": 0})
+    monkeypatch.setattr(
+        prepare_module,
+        "create_nnunet_dataset",
+        lambda **kwargs: {"output_dir": str(dataset_output_dir), "num_training_images": 0},
+    )
+
+    cfg = SimpleNamespace(
+        pipeline=SimpleNamespace(
+            source_manifest=str(source_manifest),
+            repo_dir=str(repo_dir),
+            work_dir=str(work_dir),
+            prepared_records_dir=str(prepared_records_dir),
+            generated_images_dir=str(generated_images_dir),
+            dataset_output_dir=str(dataset_output_dir),
+            generator_python="python3",
+            generator=SimpleNamespace(args=["--fully_random", "--num_images_per_ecg", "4"]),
+        )
+    )
+
+    prepare_module.run(cfg)
+
+    command = observed["command"]
+    assert "--run_in_parallel" in command
+    assert "--num_workers" in command
+    assert "64" in command
+
+
 def test_generator_args_require_scispacy_for_fully_random_and_hw_text() -> None:
     assert prepare_module.generator_args_require_scispacy(["--fully_random"]) is True
     assert prepare_module.generator_args_require_scispacy(["--hw_text"]) is True
