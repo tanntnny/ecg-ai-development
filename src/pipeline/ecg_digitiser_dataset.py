@@ -359,26 +359,18 @@ def densify_plotted_pixels(
                 force=processed == total_json_files,
             )
     else:
-        try:
-            processed = _densify_plotted_pixels_parallel(
-                executor_cls=ProcessPoolExecutor,
-                json_paths=json_paths,
-                resample_factor=resample_factor,
-                include_augmented=include_augmented,
-                num_workers=resolved_workers,
-                total_json_files=total_json_files,
-                progress_callback=progress_callback,
-            )
-        except (NotImplementedError, PermissionError, OSError):
-            processed = _densify_plotted_pixels_parallel(
-                executor_cls=ThreadPoolExecutor,
-                json_paths=json_paths,
-                resample_factor=resample_factor,
-                include_augmented=include_augmented,
-                num_workers=resolved_workers,
-                total_json_files=total_json_files,
-                progress_callback=progress_callback,
-            )
+        # This stage rewrites large JSON files in place. On the cluster we have
+        # observed the forked process-pool path wedge after partial progress,
+        # while threads remain stable and avoid the extra memory overhead.
+        processed = _densify_plotted_pixels_parallel(
+            executor_cls=ThreadPoolExecutor,
+            json_paths=json_paths,
+            resample_factor=resample_factor,
+            include_augmented=include_augmented,
+            num_workers=resolved_workers,
+            total_json_files=total_json_files,
+            progress_callback=progress_callback,
+        )
 
     return {
         "json_files_processed": processed,
