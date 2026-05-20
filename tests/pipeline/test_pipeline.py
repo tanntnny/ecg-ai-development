@@ -80,7 +80,7 @@ def test_merge_stage_config_merges_shared_values(tmp_path: Path) -> None:
     assert merged["preset_name"] == "demo"
 
 
-def test_digitiser_tiny_presets_define_minimal_grayscale_debug_run() -> None:
+def test_digitiser_tiny_presets_define_full_record_single_image_training_run() -> None:
     prepare_preset = load_preset("conf/presets/ecg-digitiser-prepare-tiny.toml")
     prepare_preset["_path"] = "conf/presets/ecg-digitiser-prepare-tiny.toml"
     prepare_cfg = merge_stage_config(prepare_preset, "prepare_ecg_digitiser_data")
@@ -89,7 +89,8 @@ def test_digitiser_tiny_presets_define_minimal_grayscale_debug_run() -> None:
     train_preset["_path"] = "conf/presets/ecg-digitiser-train-tiny.toml"
     train_cfg = merge_stage_config(train_preset, "ecg_digitiser_train")
 
-    assert prepare_cfg["max_records"] == 1
+    assert "max_records" not in prepare_cfg
+    assert prepare_cfg["no_split"] is False
     assert prepare_cfg["dataset"]["rgb_to_gray"] is True
     assert prepare_cfg["dataset"]["gray_to_rgb"] is False
     assert prepare_cfg["generator"]["args"][prepare_cfg["generator"]["args"].index("--num_images_per_ecg") + 1] == "1"

@@ -10,8 +10,7 @@ dataset_output_dir = "outputs/ecg-digitiser-prepare-tiny/Dataset500_Signals"
 generator_python = "python"
 resample_factor = 3
 plotted_pixels_key = "dense_plotted_pixels"
-no_split = true
-max_records = 1
+no_split = false
 
 [prepare_ecg_digitiser_data.generator]
 args = [
