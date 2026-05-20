@@ -462,10 +462,12 @@ def _transfer_file_task(*, source_path: Path, target_dir: Path, move: bool) -> s
     return source_path.name
 
 
-def _convert_image(*, file_path: Path, rotate_image: bool, rgba_to_rgb: bool) -> str:
+def _convert_image(*, file_path: Path, rotate_image: bool, rgba_to_rgb: bool, rgb_to_gray: bool) -> str:
     image = Image.open(file_path)
     if rgba_to_rgb and image.mode == "RGBA":
         image = image.convert("RGB")
+    if rgb_to_gray and image.mode != "L":
+        image = image.convert("L")
     if rotate_image:
         json_file = file_path.with_suffix(".json")
         if json_file.is_file():
@@ -473,6 +475,80 @@ def _convert_image(*, file_path: Path, rotate_image: bool, rgba_to_rgb: bool) ->
             image = image.rotate(float(data.get("rotate", 0)))
     image.save(file_path)
     return file_path.name
+
+
+def _infer_image_channels(image_path: Path) -> tuple[int, tuple[int, int]]:
+    image = Image.open(image_path)
+    width, height = image.size
+    bands = image.getbands()
+    return len(bands), (height, width)
+
+
+def validate_nnunet_dataset_channels(output_folder: Path) -> dict[str, Any]:
+    dataset_json_path = output_folder / "dataset.json"
+    if not dataset_json_path.is_file():
+        raise FileNotFoundError(f"Dataset metadata file not found: {dataset_json_path}")
+
+    dataset_json = json.loads(dataset_json_path.read_text(encoding="utf-8"))
+    expected_input_channels = len(dataset_json.get("channel_names", {}))
+    if expected_input_channels <= 0:
+        raise RuntimeError(f"Dataset metadata does not declare any input channels: {dataset_json_path}")
+
+    sample_pair: dict[str, str] | None = None
+    for image_folder, label_folder in (("imagesTr", "labelsTr"), ("imagesTv", "labelsTv"), ("imagesTs", "labelsTs")):
+        image_dir = output_folder / image_folder
+        label_dir = output_folder / label_folder
+        if not image_dir.is_dir() or not label_dir.is_dir():
+            continue
+        for image_path in sorted(image_dir.glob("*.png")):
+            label_name = image_path.name.replace("_0000.png", ".png")
+            label_path = label_dir / label_name
+            if label_path.is_file():
+                sample_pair = {"image_path": str(image_path), "label_path": str(label_path)}
+                image_channels, image_shape = _infer_image_channels(image_path)
+                label_channels, label_shape = _infer_image_channels(label_path)
+                if image_shape != label_shape:
+                    raise RuntimeError(
+                        "\n".join(
+                            [
+                                "Prepared nnUNet dataset has mismatched image and mask spatial shapes.",
+                                f"Image: {image_path} shape={image_shape}",
+                                f"Mask: {label_path} shape={label_shape}",
+                            ]
+                        )
+                    )
+                if image_channels != expected_input_channels:
+                    raise RuntimeError(
+                        "\n".join(
+                            [
+                                "Prepared nnUNet dataset image channels do not match dataset.json channel_names.",
+                                f"Image: {image_path} channels={image_channels}",
+                                f"Mask: {label_path} channels={label_channels}",
+                                f"dataset.json channel_names={dataset_json.get('channel_names', {})}",
+                                "For single-channel nnUNet training data, set rgb_to_gray = true and gray_to_rgb = false.",
+                            ]
+                        )
+                    )
+                if label_channels != 1:
+                    raise RuntimeError(
+                        "\n".join(
+                            [
+                                "Prepared nnUNet dataset masks must be single-channel.",
+                                f"Image: {image_path} channels={image_channels}",
+                                f"Mask: {label_path} channels={label_channels}",
+                                "For nnUNet label masks, keep gray_to_rgb = false.",
+                            ]
+                        )
+                    )
+                return {
+                    "validated_image_path": str(image_path),
+                    "validated_label_path": str(label_path),
+                    "validated_image_channels": image_channels,
+                    "validated_label_channels": label_channels,
+                    "validated_image_shape": list(image_shape),
+                }
+
+    return sample_pair or {"validated_image_path": None, "validated_label_path": None}
 
 
 def _create_mask_from_json(
@@ -622,6 +698,7 @@ def create_nnunet_dataset(
     mask: bool,
     mask_multilabel: bool,
     rgba_to_rgb: bool,
+    rgb_to_gray: bool,
     gray_to_rgb: bool,
     rotate_image: bool,
     plotted_pixels_key: str,
@@ -682,13 +759,18 @@ def create_nnunet_dataset(
                 num_workers=resolved_workers,
             )
 
-    if rgba_to_rgb or rotate_image:
+    if rgba_to_rgb or rgb_to_gray or rotate_image:
         for folder in ("imagesTr", "imagesTv", "imagesTs"):
             png_paths = sorted((output_folder / folder).glob("*.png"))
             total_pngs = len(png_paths)
             if resolved_workers == 1:
                 for index, file_path in enumerate(png_paths, start=1):
-                    _convert_image(file_path=file_path, rotate_image=rotate_image, rgba_to_rgb=rgba_to_rgb)
+                    _convert_image(
+                        file_path=file_path,
+                        rotate_image=rotate_image,
+                        rgba_to_rgb=rgba_to_rgb,
+                        rgb_to_gray=rgb_to_gray,
+                    )
                     _report_progress(
                         progress_callback,
                         stage="create_nnunet_dataset.convert",
@@ -705,6 +787,7 @@ def create_nnunet_dataset(
                         "file_path": file_path,
                         "rotate_image": rotate_image,
                         "rgba_to_rgb": rgba_to_rgb,
+                        "rgb_to_gray": rgb_to_gray,
                     },
                     progress_callback=progress_callback,
                     stage="create_nnunet_dataset.convert",
@@ -772,6 +855,7 @@ def create_nnunet_dataset(
         "file_ending": ".png",
     }
     (output_folder / "dataset.json").write_text(json.dumps(dataset_json, indent=2) + "\n", encoding="utf-8")
+    validation_summary = validate_nnunet_dataset_channels(output_folder)
 
     return {
         "output_dir": str(output_folder),
@@ -780,4 +864,6 @@ def create_nnunet_dataset(
         "num_test_images": num_test,
         "mask_multilabel": mask_multilabel,
         "num_workers": resolved_workers,
+        "rgb_to_gray": rgb_to_gray,
+        "validation": validation_summary,
     }

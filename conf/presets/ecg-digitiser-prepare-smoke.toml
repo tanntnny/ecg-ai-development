@@ -32,5 +32,6 @@ move = false
 mask = true
 mask_multilabel = true
 rgba_to_rgb = true
+rgb_to_gray = true
 gray_to_rgb = false
 rotate_image = true

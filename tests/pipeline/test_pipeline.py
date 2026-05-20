@@ -80,6 +80,23 @@ def test_merge_stage_config_merges_shared_values(tmp_path: Path) -> None:
     assert merged["preset_name"] == "demo"
 
 
+def test_digitiser_tiny_presets_define_minimal_grayscale_debug_run() -> None:
+    prepare_preset = load_preset("conf/presets/ecg-digitiser-prepare-tiny.toml")
+    prepare_preset["_path"] = "conf/presets/ecg-digitiser-prepare-tiny.toml"
+    prepare_cfg = merge_stage_config(prepare_preset, "prepare_ecg_digitiser_data")
+
+    train_preset = load_preset("conf/presets/ecg-digitiser-train-tiny.toml")
+    train_preset["_path"] = "conf/presets/ecg-digitiser-train-tiny.toml"
+    train_cfg = merge_stage_config(train_preset, "ecg_digitiser_train")
+
+    assert prepare_cfg["max_records"] == 1
+    assert prepare_cfg["dataset"]["rgb_to_gray"] is True
+    assert prepare_cfg["dataset"]["gray_to_rgb"] is False
+    assert prepare_cfg["generator"]["args"][prepare_cfg["generator"]["args"].index("--num_images_per_ecg") + 1] == "1"
+    assert train_cfg["dataset_output_dir"] == "outputs/ecg-digitiser-prepare-tiny/Dataset500_Signals"
+    assert train_cfg["run_find_best_configuration"] is False
+
+
 def test_stage_progress_tracker_reuses_validated_completed_stage(tmp_path: Path) -> None:
     tracker = StageProgressTracker(work_dir=tmp_path, workflow="demo", stage_names=["stage_a", "stage_b"])
     tracker.run_stage("stage_a", lambda: {"value": 1})

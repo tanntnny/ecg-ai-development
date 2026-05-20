@@ -588,6 +588,7 @@ def test_create_nnunet_dataset_writes_images_labels_and_dataset_json(tmp_path: P
         mask=True,
         mask_multilabel=True,
         rgba_to_rgb=True,
+        rgb_to_gray=True,
         gray_to_rgb=False,
         rotate_image=False,
         plotted_pixels_key="dense_plotted_pixels",
@@ -598,8 +599,12 @@ def test_create_nnunet_dataset_writes_images_labels_and_dataset_json(tmp_path: P
     assert summary["num_workers"] == 1
     assert (output_dir / "imagesTr" / image_name).is_file()
     assert (output_dir / "labelsTr" / "00001_hr.png").is_file()
+    assert Image.open(output_dir / "imagesTr" / image_name).mode == "L"
+    assert Image.open(output_dir / "labelsTr" / "00001_hr.png").mode == "L"
     dataset_json = json.loads((output_dir / "dataset.json").read_text(encoding="utf-8"))
     assert dataset_json["labels"]["I"] == 1
+    assert summary["validation"]["validated_image_channels"] == 1
+    assert summary["validation"]["validated_label_channels"] == 1
 
 
 def test_create_nnunet_dataset_supports_parallel_workers(tmp_path: Path) -> None:
@@ -643,6 +648,7 @@ def test_create_nnunet_dataset_supports_parallel_workers(tmp_path: Path) -> None
         mask=True,
         mask_multilabel=True,
         rgba_to_rgb=True,
+        rgb_to_gray=True,
         gray_to_rgb=False,
         rotate_image=False,
         plotted_pixels_key="dense_plotted_pixels",
@@ -657,6 +663,54 @@ def test_create_nnunet_dataset_supports_parallel_workers(tmp_path: Path) -> None
     assert (output_dir / "imagesTv" / "00002_hr_0000.png").is_file()
     assert (output_dir / "labelsTr" / "00001_hr.png").is_file()
     assert (output_dir / "labelsTv" / "00002_hr.png").is_file()
+
+
+def test_create_nnunet_dataset_rejects_rgb_images_for_single_channel_dataset(tmp_path: Path) -> None:
+    input_dir = tmp_path / "generated"
+    input_dir.mkdir()
+    image_name = "00001_hr_0000.png"
+    Image.new("RGB", (8, 8), color=(255, 255, 255)).save(input_dir / image_name)
+    (input_dir / "00001_hr_0000.hea").write_text("00001_hr 1 500 1000\n", encoding="utf-8")
+    (input_dir / "00001_hr_0000.dat").write_bytes(b"12")
+    (input_dir / "00001_hr_0000.json").write_text(
+        json.dumps(
+            {
+                "height": 8,
+                "width": 8,
+                "full_mode_lead": "II",
+                "rotate": 0,
+                "leads": [
+                    {
+                        "lead_name": "I",
+                        "plotted_pixels": [[1, 1], [1, 2]],
+                        "dense_plotted_pixels": [[1, 1], [1, 2]],
+                        "start_sample": 0,
+                        "end_sample": 10,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    database_file = tmp_path / "ptbxl_database.csv"
+    pd.DataFrame([{"ecg_id": 1, "strat_fold": 1}]).to_csv(database_file, index=False)
+
+    output_dir = tmp_path / "Dataset500_Signals"
+    with pytest.raises(RuntimeError, match="rgb_to_gray = true"):
+        create_nnunet_dataset(
+            input_data=input_dir,
+            database_file=database_file,
+            output_folder=output_dir,
+            move=False,
+            mask=True,
+            mask_multilabel=True,
+            rgba_to_rgb=True,
+            rgb_to_gray=False,
+            gray_to_rgb=False,
+            rotate_image=False,
+            plotted_pixels_key="dense_plotted_pixels",
+            no_split=False,
+        )
 
 
 def test_build_generator_command_uses_expected_shape(tmp_path: Path) -> None:

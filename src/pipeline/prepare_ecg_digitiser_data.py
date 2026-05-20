@@ -286,6 +286,7 @@ def run(cfg: Any) -> None:
     mask = bool(getattr(dataset_cfg, "mask", True)) if dataset_cfg is not None else True
     mask_multilabel = bool(getattr(dataset_cfg, "mask_multilabel", True)) if dataset_cfg is not None else True
     rgba_to_rgb = bool(getattr(dataset_cfg, "rgba_to_rgb", True)) if dataset_cfg is not None else True
+    rgb_to_gray = bool(getattr(dataset_cfg, "rgb_to_gray", False)) if dataset_cfg is not None else False
     gray_to_rgb = bool(getattr(dataset_cfg, "gray_to_rgb", False)) if dataset_cfg is not None else False
     rotate_image = bool(getattr(dataset_cfg, "rotate_image", True)) if dataset_cfg is not None else True
 
@@ -467,6 +468,7 @@ def run(cfg: Any) -> None:
             mask=mask,
             mask_multilabel=mask_multilabel,
             rgba_to_rgb=rgba_to_rgb,
+            rgb_to_gray=rgb_to_gray,
             gray_to_rgb=gray_to_rgb,
             rotate_image=rotate_image,
             plotted_pixels_key=plotted_pixels_key,
