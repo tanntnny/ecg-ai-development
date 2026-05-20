@@ -15,7 +15,18 @@ from rich.table import Table
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.pipeline.config import load_preset, merge_stage_config
-from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, run_command, shell_join, write_json
+from src.pipeline.ecg_digitiser_support import (
+    StageProgressTracker,
+    default_python,
+    normalize_path,
+    run_command,
+    shell_join,
+    write_json,
+)
+
+
+DEFAULT_DIGITISER_REPO_DIR = "external/ECG-Digitiser"
+DEFAULT_NNUNET_DIR = f"{DEFAULT_DIGITISER_REPO_DIR}/nnUNet"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,6 +39,72 @@ def resolve_train_config(preset_path: str | Path) -> dict[str, Any]:
     preset = load_preset(preset_path)
     preset["_path"] = str(Path(preset_path).expanduser().resolve())
     return merge_stage_config(preset, "ecg_digitiser_train")
+
+
+def required_nnunet_clis(cfg: dict[str, Any]) -> list[str]:
+    required = [
+        "nnUNetv2_plan_and_preprocess",
+        "nnUNetv2_train",
+    ]
+    if bool(cfg.get("run_find_best_configuration", True)):
+        required.append("nnUNetv2_find_best_configuration")
+    return required
+
+
+def resolve_nnunet_dir(cfg: dict[str, Any], project_root: Path) -> Path:
+    repo_dir = normalize_path(cfg.get("repo_dir", DEFAULT_DIGITISER_REPO_DIR), project_root)
+    if repo_dir is None:
+        raise RuntimeError("repo_dir is required.")
+    return repo_dir / "nnUNet"
+
+
+def missing_nnunet_clis(required_clis: list[str]) -> list[str]:
+    return [cli for cli in required_clis if shutil.which(cli) is None]
+
+
+def build_install_nnunet_command(python_bin: str) -> str:
+    return (
+        f"PYTHON_BIN={python_bin} INSTALL_ROOT_REQUIREMENTS=1 "
+        "INSTALL_NNUNET_LOCAL=1 bash scripts/install_project_requirements.sh"
+    )
+
+
+def build_verify_nnunet_command(python_bin: str) -> str:
+    return f"PYTHON_BIN={python_bin} bash scripts/check_ecg_digitiser_train_env.sh"
+
+
+def build_missing_nnunet_checkout_message(nnunet_dir: Path) -> str:
+    return "\n".join(
+        [
+            f"Bundled nnUNet checkout not found: {nnunet_dir}",
+            "Initialize the tracked submodule before installing the nnUNet CLIs:",
+            "git submodule update --init --recursive",
+        ]
+    )
+
+
+def build_missing_nnunet_clis_message(
+    *,
+    missing_clis: list[str],
+    nnunet_dir: Path,
+    python_bin: str,
+) -> str:
+    lines = [
+        f"Missing nnUNet CLIs: {', '.join(missing_clis)}",
+        f"Expected bundled nnUNet checkout: {nnunet_dir}",
+        "Install the bundled nnUNet package in the same environment used for training:",
+        build_install_nnunet_command(python_bin),
+        "Verify the environment before rerunning the train job:",
+        build_verify_nnunet_command(python_bin),
+    ]
+    if not nnunet_dir.is_dir():
+        lines.extend(
+            [
+                "Bundled nnUNet checkout is missing:",
+                build_missing_nnunet_checkout_message(nnunet_dir),
+            ]
+        )
+    return "\n".join(lines)
 
 
 def build_nnunet_commands(cfg: dict[str, Any]) -> list[list[str]]:
@@ -130,12 +207,8 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
     env["nnUNet_preprocessed"] = str(nnunet_preprocessed_dir)
     env["nnUNet_results"] = str(nnunet_results_dir)
 
-    required_clis = [
-        "nnUNetv2_plan_and_preprocess",
-        "nnUNetv2_train",
-    ]
-    if bool(cfg.get("run_find_best_configuration", True)):
-        required_clis.append("nnUNetv2_find_best_configuration")
+    required_clis = required_nnunet_clis(cfg)
+    nnunet_dir = resolve_nnunet_dir(cfg, project_root)
     commands = build_nnunet_commands(cfg)
     stage_names = build_progress_stage_names(commands)
     tracker = StageProgressTracker(
@@ -150,9 +223,15 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
         },
     )
 
-    missing_clis = [cli for cli in required_clis if shutil.which(cli) is None]
+    missing_clis = missing_nnunet_clis(required_clis)
     if missing_clis:
-        error = RuntimeError(f"Missing nnUNet CLIs: {', '.join(missing_clis)}")
+        error = RuntimeError(
+            build_missing_nnunet_clis_message(
+                missing_clis=missing_clis,
+                nnunet_dir=nnunet_dir,
+                python_bin=default_python(),
+            )
+        )
         tracker.start_stage("validate_environment", detail={"required_clis": required_clis})
         tracker.fail_stage("validate_environment", error)
         raise error

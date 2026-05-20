@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from src.evals.ecg_digitiser import resolve_model_dir
 import src.train_digitiser as train_module
 from src.train_digitiser import build_nnunet_commands, build_progress_stage_names
@@ -106,3 +108,33 @@ def test_train_run_writes_progress_summary(tmp_path: Path, monkeypatch) -> None:
         "write_summary",
     ]
     assert len(summary["commands"]) == 3
+
+
+def test_train_run_reports_actionable_missing_nnunet_clis(tmp_path: Path, monkeypatch) -> None:
+    dataset_output_dir = tmp_path / "Dataset500_Signals"
+    dataset_output_dir.mkdir(parents=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+    work_dir = tmp_path / "train"
+    nnunet_dir = tmp_path / "external" / "ECG-Digitiser" / "nnUNet"
+    nnunet_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(train_module.shutil, "which", lambda name: None)
+    monkeypatch.setattr(train_module, "default_python", lambda: "python")
+
+    cfg = {
+        "dataset_id": 500,
+        "dataset_name": "Dataset500_Signals",
+        "dataset_output_dir": str(dataset_output_dir),
+        "work_dir": str(work_dir),
+        "repo_dir": str(tmp_path / "external" / "ECG-Digitiser"),
+        "folds": [0],
+        "run_find_best_configuration": True,
+        "disable_ensembling": True,
+    }
+
+    with pytest.raises(RuntimeError, match="INSTALL_NNUNET_LOCAL=1") as excinfo:
+        train_module.run(cfg, preset_path=tmp_path / "preset.toml")
+
+    message = str(excinfo.value)
+    assert "scripts/check_ecg_digitiser_train_env.sh" in message
+    assert str(nnunet_dir) in message

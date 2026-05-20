@@ -30,4 +30,5 @@ fi
 source "$REPO_ROOT/scripts/slurm/common.sh"
 source "$REPO_ROOT/scripts/slurm/hf.sh"
 
+"$PYTHON_BIN" src/check_ecg_digitiser_train_env.py --preset "$PRESET_PATH"
 "$PYTHON_BIN" src/train_digitiser.py --preset "$PRESET_PATH"

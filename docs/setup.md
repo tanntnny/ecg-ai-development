@@ -27,6 +27,7 @@ Optional toggles:
 
 ```bash
 INSTALL_DIGITISER_REQUIREMENTS=1 bash scripts/install_project_requirements.sh
+INSTALL_NNUNET_LOCAL=1 bash scripts/install_project_requirements.sh
 INSTALL_SCISPACY_MODEL=1 bash scripts/install_project_requirements.sh
 PYTHON_BIN=python ENABLE_CONDA=1 CONDA_ENV=ai-env bash scripts/install_project_requirements.sh
 ```
@@ -37,6 +38,13 @@ If you create a custom prepare preset that uses `--fully_random` or `--hw_text`,
 ```bash
 PYTHON_BIN=python bash scripts/check_ecg_digitiser_prepare_env.sh
 python -c "import spacy; spacy.load('en_core_sci_sm'); print('OK')"
+```
+
+For ECG digitiser training, install the bundled `nnUNet` checkout into the same environment and validate it before submitting the GPU job:
+
+```bash
+PYTHON_BIN=python INSTALL_ROOT_REQUIREMENTS=1 INSTALL_NNUNET_LOCAL=1 bash scripts/install_project_requirements.sh
+PYTHON_BIN=python bash scripts/check_ecg_digitiser_train_env.sh
 ```
 
 ## Option 2: Conda

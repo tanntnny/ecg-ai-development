@@ -36,6 +36,12 @@ Before running the digitiser prepare stage on a fresh environment, install the u
 bash scripts/install_project_requirements.sh
 ```
 
+Before running digitiser training on a fresh environment, install the bundled `nnUNet` package into the same interpreter used by the Slurm job:
+
+```bash
+PYTHON_BIN=python INSTALL_ROOT_REQUIREMENTS=1 INSTALL_NNUNET_LOCAL=1 bash scripts/install_project_requirements.sh
+```
+
 The default prepare preset is the fast bulk-generation path and does not require the SciSpaCy handwriting model.
 Only install `en_core_sci_sm` if you create a custom preset that enables `--fully_random` or `--hw_text`:
 
@@ -96,8 +102,11 @@ The prepare batch wrapper runs the same preflight helper automatically and exits
 Train the segmentation model with nnUNet:
 
 ```bash
+PYTHON_BIN=python bash scripts/check_ecg_digitiser_train_env.sh
 sbatch scripts/batch/train_ecg_digitiser.sh
 ```
+
+The train batch wrapper now runs the same preflight helper automatically and exits before `src/train_digitiser.py` if the dataset metadata is missing or if the `nnUNetv2_*` CLIs are unavailable in the active environment.
 
 Submit the full Lanta prepare → train chain with an `afterok` dependency:
 
@@ -137,7 +146,7 @@ python tools/dev.py logs latest
 - The default prepare preset is the fast training-scale path and does not use handwriting augmentation. Custom presets that enable `--fully_random` or `--hw_text` require the SciSpaCy model `en_core_sci_sm`.
 - The default prepare preset now uses `--num_images_per_ecg 1` to keep dataset generation and downstream JSON processing lighter by default.
 - `external/ECG-Digitiser` is a tracked git submodule. Fresh checkouts must run `git submodule update --init --recursive` before the prepare/train workflows.
-- nnUNet CLIs must already be installed and on `PATH` for `train_digitiser.py`.
+- nnUNet CLIs must come from the vendored `external/ECG-Digitiser/nnUNet` checkout installed into the active environment, for example with `INSTALL_NNUNET_LOCAL=1 bash scripts/install_project_requirements.sh`.
 - The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.
 - The prepare batch wrapper also exposes `ECG_DIGITISER_DENSIFY_WORKERS` and defaults it to `8` so the `densify_plotted_pixels` stage can run in parallel without saturating shared storage.
 - The prepare batch wrapper also exposes `ECG_DIGITISER_NNUNET_WORKERS` and defaults it to `8` so `create_nnunet_dataset` can parallelize transfer, image conversion, and mask generation.

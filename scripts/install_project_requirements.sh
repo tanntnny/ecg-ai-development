@@ -11,6 +11,7 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 : "${UPGRADE_PIP:=1}"
 : "${INSTALL_ROOT_REQUIREMENTS:=1}"
 : "${INSTALL_DIGITISER_REQUIREMENTS:=0}"
+: "${INSTALL_NNUNET_LOCAL:=0}"
 : "${INSTALL_SCISPACY_MODEL:=0}"
 
 source "$REPO_ROOT/scripts/slurm/common.sh"
@@ -26,19 +27,38 @@ if [[ "$INSTALL_DIGITISER_REQUIREMENTS" == "1" ]]; then
   requirement_args+=("-r" "external/ECG-Digitiser/requirements.txt")
 fi
 
-if [[ ${#requirement_args[@]} -eq 0 ]]; then
-  echo "Nothing to install. Enable INSTALL_ROOT_REQUIREMENTS and/or INSTALL_DIGITISER_REQUIREMENTS." >&2
+nnunet_dir="external/ECG-Digitiser/nnUNet"
+if [[ "$INSTALL_NNUNET_LOCAL" == "1" ]] && [[ ! -d "$nnunet_dir" ]]; then
+  echo "Bundled nnUNet checkout not found: $nnunet_dir" >&2
+  echo "Initialize the tracked submodule first:" >&2
+  echo "  git submodule update --init --recursive" >&2
+  exit 1
+fi
+
+if [[ ${#requirement_args[@]} -eq 0 ]] && [[ "$INSTALL_NNUNET_LOCAL" != "1" ]]; then
+  echo "Nothing to install. Enable INSTALL_ROOT_REQUIREMENTS, INSTALL_DIGITISER_REQUIREMENTS, and/or INSTALL_NNUNET_LOCAL." >&2
   exit 2
 fi
 
 echo "Using Python: $("$PYTHON_BIN" -c 'import sys; print(sys.executable)')"
-echo "Installing requirement sets: ${requirement_args[*]}"
+if [[ ${#requirement_args[@]} -gt 0 ]]; then
+  echo "Installing requirement sets: ${requirement_args[*]}"
+fi
+if [[ "$INSTALL_NNUNET_LOCAL" == "1" ]]; then
+  echo "Installing bundled nnUNet package: $nnunet_dir"
+fi
 
 if [[ "$UPGRADE_PIP" == "1" ]]; then
   "$PYTHON_BIN" -m pip install --upgrade pip
 fi
 
-"$PYTHON_BIN" -m pip install "${requirement_args[@]}"
+if [[ ${#requirement_args[@]} -gt 0 ]]; then
+  "$PYTHON_BIN" -m pip install "${requirement_args[@]}"
+fi
+
+if [[ "$INSTALL_NNUNET_LOCAL" == "1" ]]; then
+  "$PYTHON_BIN" -m pip install -e "$nnunet_dir"
+fi
 
 if [[ "$INSTALL_SCISPACY_MODEL" == "1" ]]; then
   "$PYTHON_BIN" -m pip install \
@@ -49,6 +69,9 @@ echo
 echo "Installed Python dependencies for this project."
 echo "Recommended verification:"
 echo "  $PYTHON_BIN -m pytest tests/test_configs.py -q"
+if [[ "$INSTALL_NNUNET_LOCAL" == "1" ]]; then
+  echo "  PYTHON_BIN=$PYTHON_BIN bash scripts/check_ecg_digitiser_train_env.sh"
+fi
 if [[ "$INSTALL_SCISPACY_MODEL" == "1" ]]; then
   echo "  $PYTHON_BIN -c \"import spacy; spacy.load('en_core_sci_sm'); print('OK')\""
   echo
