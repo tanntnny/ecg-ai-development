@@ -2,13 +2,26 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
+import torch
 
 from src.evals.ecg_digitiser import resolve_model_dir
 import src.train_digitiser as train_module
-from src.train_digitiser import build_nnunet_commands, build_progress_stage_names
+from src.train_digitiser import build_nnunet_commands, build_progress_stage_names, resolve_train_config
+
+
+NNUNET_ROOT = Path(__file__).resolve().parents[1] / "external" / "ECG-Digitiser" / "nnUNet"
+if str(NNUNET_ROOT) not in sys.path:
+    sys.path.insert(0, str(NNUNET_ROOT))
+
+from nnunetv2.training.lr_scheduler.polylr import PolyLRScheduler
+from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import nnUNetTrainer
+from nnunetv2.training.nnUNetTrainer.variants.training_length.nnUNetTrainerSmokeDebug import (
+    nnUNetTrainerSmokeDebug,
+)
 
 
 def test_build_nnunet_commands_includes_plan_train_and_best_config() -> None:
@@ -80,7 +93,7 @@ def test_train_run_writes_progress_summary(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setattr(train_module.shutil, "which", lambda name: f"/usr/bin/{name}")
 
-    def fake_run_command(command, env=None):
+    def fake_run_command(command, env=None, **kwargs):
         return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
 
     monkeypatch.setattr(train_module, "run_command", fake_run_command)
@@ -138,3 +151,86 @@ def test_train_run_reports_actionable_missing_nnunet_clis(tmp_path: Path, monkey
     message = str(excinfo.value)
     assert "scripts/check_ecg_digitiser_train_env.sh" in message
     assert str(nnunet_dir) in message
+
+
+def test_smoke_preset_uses_short_debug_trainer() -> None:
+    cfg = resolve_train_config(Path("conf/presets/ecg-digitiser-train-smoke.toml"))
+
+    assert cfg["trainer_name"] == "nnUNetTrainerSmokeDebug"
+    assert cfg["nnunet_compile"] is False
+
+
+def test_smoke_debug_trainer_uses_short_schedule(monkeypatch) -> None:
+    def fake_init(self, plans, configuration, fold, dataset_json, unpack_dataset=True, device=torch.device("cuda")):
+        self.num_epochs = 500
+        self.num_iterations_per_epoch = 250
+        self.num_val_iterations_per_epoch = 50
+
+    monkeypatch.setattr(nnUNetTrainer, "__init__", fake_init)
+
+    trainer = nnUNetTrainerSmokeDebug({}, "2d", 0, {})
+
+    assert trainer.num_epochs == 5
+    assert trainer.num_iterations_per_epoch == 10
+    assert trainer.num_val_iterations_per_epoch == 2
+
+
+def test_train_run_streams_train_output_and_sets_heartbeat(tmp_path: Path, monkeypatch) -> None:
+    dataset_output_dir = tmp_path / "Dataset500_Signals"
+    dataset_output_dir.mkdir(parents=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+    work_dir = tmp_path / "train"
+
+    monkeypatch.setattr(train_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    invocations: list[dict[str, object]] = []
+
+    def fake_run_command(command, env=None, **kwargs):
+        invocations.append(
+            {
+                "command": list(command),
+                "env": dict(env or {}),
+                "kwargs": dict(kwargs),
+            }
+        )
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(train_module, "run_command", fake_run_command)
+
+    cfg = {
+        "dataset_id": 500,
+        "dataset_name": "Dataset500_Signals",
+        "dataset_output_dir": str(dataset_output_dir),
+        "work_dir": str(work_dir),
+        "folds": [0],
+        "run_find_best_configuration": False,
+        "disable_ensembling": True,
+        "nnunet_compile": False,
+    }
+
+    train_module.run(cfg, preset_path=tmp_path / "preset.toml")
+
+    assert len(invocations) == 2
+    assert invocations[0]["command"][0] == "nnUNetv2_plan_and_preprocess"
+    assert invocations[0]["kwargs"]["stream_output"] is False
+    assert invocations[0]["kwargs"]["heartbeat"] is None
+    assert invocations[0]["kwargs"]["heartbeat_interval_sec"] is None
+
+    assert invocations[1]["command"][0] == "nnUNetv2_train"
+    assert invocations[1]["kwargs"]["stream_output"] is True
+    assert invocations[1]["kwargs"]["heartbeat_interval_sec"] == train_module.TRAIN_HEARTBEAT_INTERVAL_SEC
+    assert callable(invocations[1]["kwargs"]["heartbeat"])
+    assert invocations[1]["env"]["nnUNet_compile"] == "false"
+
+
+def test_poly_lr_scheduler_is_compatible_with_current_torch() -> None:
+    parameter = torch.nn.Parameter(torch.tensor([1.0]))
+    optimizer = torch.optim.SGD([parameter], lr=0.1)
+
+    scheduler = PolyLRScheduler(optimizer, initial_lr=0.1, max_steps=10)
+
+    scheduler.step(0)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.1)
+
+    scheduler.step(5)
+    assert optimizer.param_groups[0]["lr"] < 0.1

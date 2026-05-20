@@ -21,12 +21,14 @@ from src.pipeline.ecg_digitiser_support import (
     normalize_path,
     run_command,
     shell_join,
+    utc_now_iso,
     write_json,
 )
 
 
 DEFAULT_DIGITISER_REPO_DIR = "external/ECG-Digitiser"
 DEFAULT_NNUNET_DIR = f"{DEFAULT_DIGITISER_REPO_DIR}/nnUNet"
+TRAIN_HEARTBEAT_INTERVAL_SEC = 30.0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -176,6 +178,17 @@ def build_progress_stage_names(commands: list[list[str]]) -> list[str]:
     return stage_names
 
 
+def should_stream_command(command: list[str]) -> bool:
+    return bool(command) and command[0] == "nnUNetv2_train"
+
+
+def resolve_nnunet_compile_env(cfg: dict[str, Any]) -> str | None:
+    raw_value = cfg.get("nnunet_compile")
+    if raw_value is None:
+        return None
+    return "true" if bool(raw_value) else "false"
+
+
 def run(cfg: dict[str, Any], preset_path: Path) -> None:
     console = Console()
     project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
@@ -206,6 +219,9 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
     env["nnUNet_raw"] = str(nnunet_raw_dir)
     env["nnUNet_preprocessed"] = str(nnunet_preprocessed_dir)
     env["nnUNet_results"] = str(nnunet_results_dir)
+    nnunet_compile = resolve_nnunet_compile_env(cfg)
+    if nnunet_compile is not None:
+        env["nnUNet_compile"] = nnunet_compile
 
     required_clis = required_nnunet_clis(cfg)
     nnunet_dir = resolve_nnunet_dir(cfg, project_root)
@@ -265,10 +281,32 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
     command_stage_names = stage_names[1:-1]
     for command, stage_name in zip(commands, command_stage_names, strict=False):
         command_started = time.time()
+        stream_output = should_stream_command(command)
+
+        def run_current_command(current_command: list[str] = command, current_stage: str = stage_name):
+            def heartbeat() -> None:
+                tracker.update_stage(
+                    current_stage,
+                    detail={
+                        "heartbeat": {
+                            "last_heartbeat_at": utc_now_iso(),
+                            "elapsed_sec": round(time.time() - command_started, 1),
+                        }
+                    },
+                )
+
+            return run_command(
+                current_command,
+                env=env,
+                stream_output=stream_output,
+                heartbeat_interval_sec=TRAIN_HEARTBEAT_INTERVAL_SEC if stream_output else None,
+                heartbeat=heartbeat if stream_output else None,
+            )
+
         completed = tracker.run_stage(
             stage_name,
-            lambda current_command=command: run_command(current_command, env=env),
-            detail={"command": shell_join(command)},
+            run_current_command,
+            detail={"command": shell_join(command), "stream_output": stream_output},
         )
         command_results.append(
             {
