@@ -10,7 +10,12 @@ import torch
 
 from src.evals.ecg_digitiser import resolve_model_dir
 import src.train_digitiser as train_module
-from src.train_digitiser import build_nnunet_commands, build_progress_stage_names, resolve_train_config
+from src.train_digitiser import (
+    build_nnunet_commands,
+    build_progress_stage_names,
+    resolve_installed_nnunet_trainer,
+    resolve_train_config,
+)
 
 
 NNUNET_ROOT = Path(__file__).resolve().parents[1] / "external" / "ECG-Digitiser" / "nnUNet"
@@ -151,6 +156,60 @@ def test_train_run_reports_actionable_missing_nnunet_clis(tmp_path: Path, monkey
     message = str(excinfo.value)
     assert "scripts/check_ecg_digitiser_train_env.sh" in message
     assert str(nnunet_dir) in message
+
+
+def test_resolve_installed_nnunet_trainer_finds_builtin_and_smoke_debug() -> None:
+    assert resolve_installed_nnunet_trainer("nnUNetTrainer").__name__ == "nnUNetTrainer"
+    assert resolve_installed_nnunet_trainer("nnUNetTrainerSmokeDebug").__name__ == "nnUNetTrainerSmokeDebug"
+
+
+def test_train_run_reports_missing_nnunet_trainer_before_commands(tmp_path: Path, monkeypatch) -> None:
+    dataset_output_dir = tmp_path / "Dataset500_Signals"
+    dataset_output_dir.mkdir(parents=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+    work_dir = tmp_path / "train"
+    nnunet_dir = tmp_path / "external" / "ECG-Digitiser" / "nnUNet"
+    nnunet_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(train_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        train_module,
+        "validate_nnunet_trainer_available",
+        lambda cfg, project_root: (_ for _ in ()).throw(
+            RuntimeError(
+                train_module.build_missing_nnunet_trainer_message(
+                    trainer_name="nnUNetTrainerSmokeDebug",
+                    nnunet_dir=nnunet_dir,
+                )
+            )
+        ),
+    )
+
+    called = False
+
+    def fake_run_command(command, env=None, **kwargs):
+        nonlocal called
+        called = True
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(train_module, "run_command", fake_run_command)
+
+    cfg = {
+        "dataset_id": 500,
+        "dataset_name": "Dataset500_Signals",
+        "dataset_output_dir": str(dataset_output_dir),
+        "work_dir": str(work_dir),
+        "repo_dir": str(tmp_path / "external" / "ECG-Digitiser"),
+        "trainer_name": "nnUNetTrainerSmokeDebug",
+        "folds": [0],
+        "run_find_best_configuration": False,
+    }
+
+    with pytest.raises(RuntimeError, match="Missing nnUNet trainer: nnUNetTrainerSmokeDebug") as excinfo:
+        train_module.run(cfg, preset_path=tmp_path / "preset.toml")
+
+    assert str(nnunet_dir) in str(excinfo.value)
+    assert called is False
 
 
 def test_smoke_preset_uses_short_debug_trainer() -> None:

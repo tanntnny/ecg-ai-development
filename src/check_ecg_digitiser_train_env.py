@@ -14,9 +14,11 @@ from src.pipeline.ecg_digitiser_support import default_python, normalize_path
 from src.train_digitiser import (
     build_missing_nnunet_checkout_message,
     build_missing_nnunet_clis_message,
+    resolve_trainer_name,
     required_nnunet_clis,
     resolve_nnunet_dir,
     resolve_train_config,
+    validate_nnunet_trainer_available,
     missing_nnunet_clis,
 )
 
@@ -52,6 +54,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         ("Dataset Output Dir", dataset_output_dir),
         ("Dataset Metadata", dataset_json_path),
         ("Bundled nnUNet Dir", nnunet_dir),
+        ("Trainer", resolve_trainer_name(cfg)),
         ("Python", python_bin),
     ]:
         table.add_row(field, str(value))
@@ -69,6 +72,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                 python_bin=python_bin,
             )
         )
+
+    validate_nnunet_trainer_available(cfg, project_root)
 
     console.print("[green]Train environment is ready.[/green]")
 

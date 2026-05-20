@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import shutil
@@ -51,6 +52,10 @@ def required_nnunet_clis(cfg: dict[str, Any]) -> list[str]:
     if bool(cfg.get("run_find_best_configuration", True)):
         required.append("nnUNetv2_find_best_configuration")
     return required
+
+
+def resolve_trainer_name(cfg: dict[str, Any]) -> str:
+    return str(cfg.get("trainer_name", "nnUNetTrainer"))
 
 
 def resolve_nnunet_dir(cfg: dict[str, Any], project_root: Path) -> Path:
@@ -109,10 +114,60 @@ def build_missing_nnunet_clis_message(
     return "\n".join(lines)
 
 
+def resolve_installed_nnunet_trainer(trainer_name: str) -> type[Any] | None:
+    nnunetv2 = importlib.import_module("nnunetv2")
+    recursive_find_python_class = importlib.import_module(
+        "nnunetv2.utilities.find_class_by_name"
+    ).recursive_find_python_class
+    trainer_root = Path(nnunetv2.__path__[0]) / "training" / "nnUNetTrainer"
+    return recursive_find_python_class(
+        str(trainer_root),
+        trainer_name,
+        "nnunetv2.training.nnUNetTrainer",
+    )
+
+
+def build_missing_nnunet_trainer_message(*, trainer_name: str, nnunet_dir: Path) -> str:
+    return "\n".join(
+        [
+            f"Missing nnUNet trainer: {trainer_name}",
+            f"Expected bundled nnUNet checkout: {nnunet_dir}",
+            "The configured trainer could not be resolved from the nnunetv2 package in the current environment.",
+            "This usually means the preset and bundled nnUNet checkout are out of sync.",
+            "If this is a custom smoke/debug trainer, make sure the vendored nnUNet changes are present in this checkout.",
+        ]
+    )
+
+
+def validate_nnunet_trainer_available(cfg: dict[str, Any], project_root: Path) -> type[Any]:
+    trainer_name = resolve_trainer_name(cfg)
+    nnunet_dir = resolve_nnunet_dir(cfg, project_root)
+    try:
+        trainer_class = resolve_installed_nnunet_trainer(trainer_name)
+    except Exception as exc:  # pragma: no cover - defensive path for broken installs
+        raise RuntimeError(
+            "\n".join(
+                [
+                    f"Unable to resolve nnUNet trainer: {trainer_name}",
+                    f"Expected bundled nnUNet checkout: {nnunet_dir}",
+                    f"Import error while loading nnunetv2: {exc}",
+                ]
+            )
+        ) from exc
+    if trainer_class is None:
+        raise RuntimeError(
+            build_missing_nnunet_trainer_message(
+                trainer_name=trainer_name,
+                nnunet_dir=nnunet_dir,
+            )
+        )
+    return trainer_class
+
+
 def build_nnunet_commands(cfg: dict[str, Any]) -> list[list[str]]:
     dataset_id = str(cfg["dataset_id"])
     configuration = str(cfg.get("configuration", "2d"))
-    trainer_name = str(cfg.get("trainer_name", "nnUNetTrainer"))
+    trainer_name = resolve_trainer_name(cfg)
     plans_name = str(cfg.get("plans_name", "nnUNetPlans"))
     verify_dataset_integrity = bool(cfg.get("verify_dataset_integrity", True))
     clean = bool(cfg.get("clean", False))
@@ -272,6 +327,8 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
         "validate_environment",
         lambda: {
             "required_clis": required_clis,
+            "trainer_name": resolve_trainer_name(cfg),
+            "trainer_class": validate_nnunet_trainer_available(cfg, project_root).__name__,
             "nnUNet_raw": env["nnUNet_raw"],
             "nnUNet_preprocessed": env["nnUNet_preprocessed"],
             "nnUNet_results": env["nnUNet_results"],
