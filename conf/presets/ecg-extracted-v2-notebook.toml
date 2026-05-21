@@ -1,0 +1,23 @@
+name = "ecg-extracted-v2-notebook"
+
+[extract_ecg_v2_notebook]
+notebook_path = "notebooks/07-experiment-extract-ecg-ai-v2.ipynb"
+preset_path = "conf/presets/ecg-extracted-alpha-v1.toml"
+source_image_dir = "data/extracted-ecg-v1/raw/images"
+source_points_dir = "data/extracted-ecg-v1/raw/csv"
+target_raw_dir = "data/extracted-ecg-v2/raw"
+target_binary_dir = "data/extracted-ecg-v2/binary"
+work_dir = "outputs/extract-ecg-v2-notebook"
+output_notebook_path = "outputs/extract-ecg-v2-notebook/07-experiment-extract-ecg-ai-v2.executed.ipynb"
+max_raw_create = -1
+max_workers = 16
+overwrite = false
+save_debugs = true
+only_pairable = true
+sort_by = "name"
+execute_timeout_sec = 0
+debug_stage_names = [
+  "03_crop_dense_20_feature",
+  "06_crop_vertical_via_transpose",
+  "06_crop_vertical_via_transpose_annotated",
+]
