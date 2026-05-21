@@ -43,6 +43,21 @@ def create_png(path: Path, *, value: int) -> None:
     Image.fromarray(array).save(path)
 
 
+def test_load_digitize_helper_module_supports_repo_root_config(tmp_path: Path) -> None:
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "src" / "run").mkdir(parents=True)
+    (repo_dir / "config.py").write_text("DATASET_NAME = 'Dataset500_Signals'\n", encoding="utf-8")
+    (repo_dir / "src" / "run" / "digitize.py").write_text(
+        "from config import DATASET_NAME\n"
+        "LOADED_DATASET_NAME = DATASET_NAME\n",
+        encoding="utf-8",
+    )
+
+    module = batch_module.load_digitize_helper_module(repo_dir)
+
+    assert module.LOADED_DATASET_NAME == "Dataset500_Signals"
+
+
 def test_batched_inference_writes_summary_and_profiling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo_dir = tmp_path / "external" / "ECG-Digitiser"
     (repo_dir / "src" / "run").mkdir(parents=True)

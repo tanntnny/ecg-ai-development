@@ -92,12 +92,17 @@ def load_digitize_helper_module(repo_dir: Path) -> ModuleType:
         raise FileNotFoundError(f"Digitize helper not found: {module_path}")
 
     module_name = "ecg_digitiser_digitize_helper"
-    if module_name in sys.modules:
-        return sys.modules[module_name]
+    existing_module = sys.modules.get(module_name)
+    if existing_module is not None and Path(getattr(existing_module, "__file__", "")).resolve() == module_path.resolve():
+        return existing_module
+    if existing_module is not None:
+        sys.modules.pop(module_name, None)
 
     helper_dir = str(module_path.parent.resolve())
-    if helper_dir not in sys.path:
-        sys.path.insert(0, helper_dir)
+    repo_root = str(repo_dir.resolve())
+    for import_root in (helper_dir, repo_root):
+        if import_root not in sys.path:
+            sys.path.insert(0, import_root)
 
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     if spec is None or spec.loader is None:
