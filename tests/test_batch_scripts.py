@@ -15,7 +15,7 @@ def test_all_batch_scripts_start_with_shebang() -> None:
 
 
 def test_slurm_batch_scripts_have_sbatch_directives() -> None:
-    for script_name in ("prepare_ecg_digitiser_data.sh", "train_ecg_digitiser.sh"):
+    for script_name in ("prepare_ecg_digitiser_data.sh", "train_ecg_digitiser.sh", "infer_ecg_digitiser_batch.sh"):
         script_path = BATCH_DIR / script_name
         lines = script_path.read_text(encoding="utf-8").splitlines()
         assert lines[0] == "#!/usr/bin/env bash"
@@ -40,6 +40,15 @@ def test_prepare_batch_script_checks_for_generator_dir() -> None:
     assert 'ECG_DIGITISER_DENSIFY_WORKERS="${ECG_DIGITISER_DENSIFY_WORKERS:-8}"' in script_text
     assert 'ECG_DIGITISER_NNUNET_WORKERS="${ECG_DIGITISER_NNUNET_WORKERS:-8}"' in script_text
     assert 'ECG_DIGITISER_RESUME="${ECG_DIGITISER_RESUME:-1}"' in script_text
+
+
+def test_infer_batch_script_runs_new_preflight_and_entrypoint() -> None:
+    script_path = BATCH_DIR / "infer_ecg_digitiser_batch.sh"
+    script_text = script_path.read_text(encoding="utf-8")
+
+    assert "#SBATCH --gpus-per-node=1" in script_text
+    assert "src/check_ecg_digitiser_infer_env.py" in script_text
+    assert "src/inference.py ecg_digitiser_batch" in script_text
 
 
 def test_gitmodules_tracks_ecg_digitiser_submodule() -> None:

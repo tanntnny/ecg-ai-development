@@ -1,0 +1,866 @@
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from PIL import Image
+import rootutils
+import torch
+from rich.console import Console
+from rich.table import Table
+from torchvision.io import write_png
+from torchvision.transforms.functional import rotate
+import wfdb
+
+rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
+
+from src.evals.ecg_digitiser import (
+    SUPPORTED_EXTENSIONS,
+    assert_preflight_ready,
+    compute_preflight_table,
+    natural_sort_key,
+    resolve_model_dir,
+    sort_paths,
+)
+from src.pipeline.config import load_preset, merge_stage_config
+from src.pipeline.ecg_digitiser_support import (
+    StageProgressTracker,
+    normalize_path,
+    read_json,
+    run_command,
+    shell_join,
+    write_json,
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Run batched ECG-Digitiser inference from a TOML preset."
+    )
+    parser.add_argument("--preset", required=True, help="Path to a TOML preset file.")
+    return parser
+
+
+def resolve_inference_config(preset_path: str | Path) -> dict[str, Any]:
+    preset = load_preset(preset_path)
+    preset["_path"] = str(Path(preset_path).expanduser().resolve())
+    return merge_stage_config(preset, "ecg_digitiser_batch")
+
+
+def sanitize_filename_token(value: str) -> str:
+    import re
+
+    sanitized = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._")
+    return sanitized or "image"
+
+
+def build_case_id(index: int, stem: str) -> str:
+    return f"{index:05d}_{sanitize_filename_token(stem)}"
+
+
+def pil_rgb_to_tensor(image: Image.Image) -> torch.Tensor:
+    rgb = image.convert("RGB")
+    array = np.asarray(rgb, dtype=np.uint8)
+    return torch.from_numpy(array).permute(2, 0, 1).contiguous()
+
+
+def grayscale_to_tensor(image: Image.Image) -> torch.Tensor:
+    gray = image.convert("L")
+    array = np.asarray(gray, dtype=np.uint8)
+    return torch.from_numpy(array).unsqueeze(0).contiguous()
+
+
+def load_digitize_helper_module(repo_dir: Path) -> ModuleType:
+    module_path = repo_dir / "src" / "run" / "digitize.py"
+    if not module_path.is_file():
+        raise FileNotFoundError(f"Digitize helper not found: {module_path}")
+
+    module_name = "ecg_digitiser_digitize_helper"
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+
+    helper_dir = str(module_path.parent.resolve())
+    if helper_dir not in sys.path:
+        sys.path.insert(0, helper_dir)
+
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to load helper module from {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def collect_input_inventory(
+    image_dir: Path,
+    *,
+    image_prefixes: tuple[str, ...] | list[str] = (),
+    sort_by: str = "name",
+) -> pd.DataFrame:
+    files = [path for path in image_dir.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS]
+    files = sort_paths(files, sort_by=sort_by)
+    prefixes = tuple(str(prefix).strip() for prefix in image_prefixes if str(prefix).strip())
+    rows: list[dict[str, Any]] = []
+    for image_path in files:
+        stem = image_path.stem
+        if prefixes and not any(stem.startswith(prefix) for prefix in prefixes):
+            continue
+        rows.append(
+            {
+                "image_stem": stem,
+                "image_name": image_path.name,
+                "source_path": str(image_path.resolve()),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def query_gpu_snapshot(device_text: str) -> dict[str, Any] | None:
+    if not str(device_text).startswith("cuda"):
+        return None
+    completed = subprocess.run(
+        [
+            "nvidia-smi",
+            "--query-gpu=index,name,memory.total,memory.used,utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        return {"available": False, "detail": (completed.stderr or completed.stdout or "").strip()}
+
+    rows: list[dict[str, Any]] = []
+    for line in completed.stdout.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) != 5:
+            continue
+        rows.append(
+            {
+                "index": int(parts[0]),
+                "name": parts[1],
+                "memory_total_mb": int(parts[2]),
+                "memory_used_mb": int(parts[3]),
+                "utilization_gpu_pct": int(parts[4]),
+            }
+        )
+    return {"available": True, "gpus": rows}
+
+
+def build_stage_profile_summary(tracker: StageProgressTracker) -> dict[str, Any]:
+    return {
+        stage["name"]: {
+            "status": stage["status"],
+            "duration_sec": stage["duration_sec"],
+        }
+        for stage in tracker.state["stages"]
+    }
+
+
+def stage_selected_inputs(
+    inventory_df: pd.DataFrame,
+    *,
+    run_input_dir: Path,
+    allow_failures: bool,
+    helper_module: ModuleType,
+) -> pd.DataFrame:
+    if run_input_dir.exists():
+        shutil.rmtree(run_input_dir)
+    run_input_dir.mkdir(parents=True, exist_ok=True)
+
+    rows: list[dict[str, Any]] = []
+    for index, row in enumerate(inventory_df.to_dict("records")):
+        source_path = Path(str(row["source_path"]))
+        case_id = build_case_id(index, str(row["image_stem"]))
+        staged_name = f"{case_id}_0000.png"
+        staged_path = (run_input_dir / staged_name).resolve()
+        record = {
+            **row,
+            "record_id": case_id,
+            "staged_image_name": staged_name,
+            "staged_input_path": str(staged_path),
+            "rotation_angle_deg": None,
+            "status": "pending",
+            "error": None,
+        }
+        try:
+            image = Image.open(source_path)
+            image_tensor = pil_rgb_to_tensor(image)
+            rotation_angle = float(
+                helper_module.get_rotation_angle(
+                    image_tensor.permute(1, 2, 0).numpy().astype(np.uint8)
+                )
+            )
+            if np.isnan(rotation_angle):
+                rotation_angle = 0.0
+            rotated_image = rotate(image_tensor, rotation_angle)
+            write_png(rotated_image, str(staged_path))
+            record["rotation_angle_deg"] = rotation_angle
+            record["status"] = "staged"
+        except Exception as exc:
+            record["status"] = "failed"
+            record["error"] = str(exc)
+            if not allow_failures:
+                raise
+        rows.append(record)
+
+    manifest_df = pd.DataFrame(rows)
+    staged_count = int((manifest_df["status"] == "staged").sum()) if not manifest_df.empty else 0
+    if staged_count == 0:
+        raise RuntimeError("No images were successfully staged for batched inference.")
+    return manifest_df
+
+
+def infer_dataset_name(model_results_dir: Path) -> str:
+    if not model_results_dir.exists():
+        return "Dataset500_Signals"
+    dataset_dirs = sorted([path for path in model_results_dir.iterdir() if path.is_dir()], key=lambda p: natural_sort_key(p.name))
+    if len(dataset_dirs) == 1:
+        return dataset_dirs[0].name
+    return "Dataset500_Signals"
+
+
+def build_segmentation_command(
+    *,
+    staged_input_dir: Path,
+    segmentation_workspace_dir: Path,
+    dataset_name: str,
+    folds: list[int | str],
+    trainer_name: str,
+    configuration: str,
+    plans_name: str,
+    checkpoint_name: str,
+    npp: int,
+    nps: int,
+    device: str,
+    num_parts: int,
+    part_id: int,
+) -> list[str]:
+    command: list[str] = [
+        "nnUNetv2_predict",
+        "-d",
+        dataset_name,
+        "-i",
+        str(staged_input_dir),
+        "-o",
+        str(segmentation_workspace_dir),
+        "-tr",
+        trainer_name,
+        "-c",
+        configuration,
+        "-p",
+        plans_name,
+        "-chk",
+        checkpoint_name,
+        "-npp",
+        str(npp),
+        "-nps",
+        str(nps),
+        "-device",
+        device,
+        "--disable_progress_bar",
+        "-num_parts",
+        str(num_parts),
+        "-part_id",
+        str(part_id),
+    ]
+    if folds:
+        command.extend(["-f", *[str(fold) for fold in folds]])
+    return command
+
+
+def chunk_case_records(staged_df: pd.DataFrame, images_per_chunk: int) -> list[pd.DataFrame]:
+    staged_rows = staged_df[staged_df["status"] == "staged"].copy().reset_index(drop=True)
+    if staged_rows.empty:
+        return []
+    if images_per_chunk <= 0 or images_per_chunk >= len(staged_rows):
+        return [staged_rows]
+    num_chunks = int(math.ceil(len(staged_rows) / images_per_chunk))
+    return [staged_rows.iloc[part_id::num_chunks].copy().reset_index(drop=True) for part_id in range(num_chunks)]
+
+
+def save_segmentation_overlay(image_tensor: torch.Tensor, mask_tensor: torch.Tensor, output_path: Path) -> None:
+    image_np = image_tensor.permute(1, 2, 0).numpy()
+    mask_np = mask_tensor.squeeze(0).numpy()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, ax = plt.subplots(figsize=(8, 6))
+    ax.imshow(image_np)
+    ax.imshow(mask_np, cmap="jet", alpha=0.35, interpolation="nearest")
+    ax.axis("off")
+    fig.tight_layout(pad=0)
+    fig.savefig(output_path, dpi=200, bbox_inches="tight", pad_inches=0)
+    plt.close(fig)
+
+
+def build_signals_from_prediction(
+    rotated_image: torch.Tensor,
+    mask_tensor: torch.Tensor,
+    helper_module: ModuleType,
+) -> tuple[np.ndarray, list[str]]:
+    signal_masks_cropped, signal_positions_cropped, _ = helper_module.cut_binary(
+        mask_tensor, rotated_image
+    )
+    x_pixel_list = [mask.shape[2] for mask in signal_masks_cropped.values() if mask is not None]
+    if not x_pixel_list:
+        raise ValueError("No lead masks detected in predicted segmentation.")
+
+    x_pixel_list_median = np.median(x_pixel_list)
+    x_pixel_list_below_2x_median_mean = np.mean([value for value in x_pixel_list if value < 2 * x_pixel_list_median])
+    sec_per_pixel = 2.5 / x_pixel_list_below_2x_median_mean
+    mm_per_pixel = 25 * sec_per_pixel
+    sec_per_pixel = mm_per_pixel / 25
+    mv_per_pixel = mm_per_pixel / 10
+
+    signals_predicted: dict[str, torch.Tensor | None] = {}
+    for lead, mask in signal_masks_cropped.items():
+        if mask is not None:
+            signals_predicted[lead] = helper_module.vectorise(
+                rotated_image,
+                mask,
+                signal_positions_cropped[lead]["y1"],
+                sec_per_pixel,
+                mv_per_pixel,
+                helper_module.Y_SHIFT_RATIO,
+                lead,
+            )
+        else:
+            signals_predicted[lead] = None
+
+    signal_values = {
+        signal_name: signals_predicted[signal_name].numpy()
+        for signal_name in helper_module.LEAD_LABEL_MAPPING.keys()
+        if signals_predicted[signal_name] is not None
+    }
+    if not signal_values:
+        raise ValueError("Signal dictionary is empty after vectorization.")
+
+    num_samples = int(helper_module.LONG_SIGNAL_LENGTH_SEC * helper_module.FREQUENCY)
+    signal_list: list[np.ndarray] = []
+    for signal in signal_values.values():
+        if len(signal) < num_samples:
+            nan_signal = np.empty(num_samples)
+            nan_signal[:] = np.nan
+            nan_signal[: int(len(signal))] = signal
+            signal_list.append(nan_signal)
+        else:
+            signal_list.append(signal)
+    sig_names = list(signal_values.keys())
+    signals = np.array(signal_list).T
+    if signals.shape[0] == 0:
+        raise ValueError("Vectorized signal array is empty.")
+    if (np.nanmax(signals) > 10) or (np.nanmin(signals) < -10):
+        max_val = np.nanmax(signals)
+        min_val = np.nanmin(signals)
+        signals = (signals - min_val) / (max_val - min_val) * 2 - 1
+    return signals, sig_names
+
+
+def write_digitized_record(
+    *,
+    record_id: str,
+    signals: np.ndarray,
+    sig_names: list[str],
+    output_dir: Path,
+    helper_module: ModuleType,
+) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    wfdb.wrsamp(
+        record_id,
+        fs=helper_module.FREQUENCY,
+        units=[helper_module.SIGNAL_UNITS] * signals.shape[1],
+        sig_name=sig_names,
+        p_signal=np.nan_to_num(signals),
+        write_dir=str(output_dir),
+        fmt=[helper_module.FMT] * signals.shape[1],
+        adc_gain=[helper_module.ADC_GAIN] * signals.shape[1],
+        baseline=[helper_module.BASELINE] * signals.shape[1],
+    )
+
+
+def maybe_profile_postprocess(
+    *,
+    profiling_mode: str,
+    trace_dir: Path,
+    trace_name: str,
+    enabled: bool,
+    func: Any,
+) -> Any:
+    if not enabled or profiling_mode != "torch":
+        return func()
+
+    activities = [torch.profiler.ProfilerActivity.CPU]
+    if torch.cuda.is_available():
+        activities.append(torch.profiler.ProfilerActivity.CUDA)
+
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    with torch.profiler.profile(activities=activities, record_shapes=True) as prof:
+        result = func()
+    prof.export_chrome_trace(str(trace_dir / f"{trace_name}.json"))
+    return result
+
+
+def process_prediction_row(
+    row: dict[str, Any],
+    *,
+    helper_module: ModuleType,
+    segmentation_workspace_dir: Path,
+    raw_mask_dir: Path,
+    overlay_dir: Path,
+    digitized_dir: Path,
+    profiling_mode: str,
+    profiler_trace_dir: Path,
+    enable_torch_profiler: bool,
+) -> dict[str, Any]:
+    record_id = str(row["record_id"])
+    staged_input_path = Path(str(row["staged_input_path"]))
+    workspace_mask_path = segmentation_workspace_dir / f"{record_id}.png"
+    if not workspace_mask_path.is_file():
+        raise FileNotFoundError(f"Predicted mask not found: {workspace_mask_path}")
+
+    public_mask_path = raw_mask_dir / f"{record_id}.png"
+    overlay_path = overlay_dir / f"{record_id}.png"
+    shutil.copy2(workspace_mask_path, public_mask_path)
+
+    rotated_image = pil_rgb_to_tensor(Image.open(staged_input_path))
+    mask_tensor = grayscale_to_tensor(Image.open(public_mask_path))
+
+    def process_case() -> tuple[np.ndarray, list[str]]:
+        save_segmentation_overlay(rotated_image, mask_tensor, overlay_path)
+        return build_signals_from_prediction(rotated_image, mask_tensor, helper_module)
+
+    signals, sig_names = maybe_profile_postprocess(
+        profiling_mode=profiling_mode,
+        trace_dir=profiler_trace_dir,
+        trace_name=record_id,
+        enabled=enable_torch_profiler,
+        func=process_case,
+    )
+    write_digitized_record(
+        record_id=record_id,
+        signals=signals,
+        sig_names=sig_names,
+        output_dir=digitized_dir,
+        helper_module=helper_module,
+    )
+
+    return {
+        "record_id": record_id,
+        "raw_mask_path": str(public_mask_path.resolve()),
+        "overlay_path": str(overlay_path.resolve()),
+        "digitized_dat_path": str((digitized_dir / f"{record_id}.dat").resolve()),
+        "digitized_hea_path": str((digitized_dir / f"{record_id}.hea").resolve()),
+        "signal_shape": list(signals.shape),
+    }
+
+
+def collect_output_inventory(output_roots: dict[str, Path]) -> pd.DataFrame:
+    rows: list[dict[str, Any]] = []
+    for group, root in output_roots.items():
+        if not root.exists():
+            continue
+        for path in sorted([candidate for candidate in root.rglob("*") if candidate.is_file()], key=lambda p: natural_sort_key(str(p.relative_to(root)))):
+            rows.append(
+                {
+                    "artifact_group": group,
+                    "relative_path": str(path.relative_to(root)),
+                    "suffix": path.suffix.lower(),
+                    "size_bytes": int(path.stat().st_size),
+                    "absolute_path": str(path.resolve()),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def print_run_table(console: Console, title: str, rows: list[tuple[str, Any]]) -> None:
+    table = Table(title=title)
+    table.add_column("Field")
+    table.add_column("Value")
+    for field, value in rows:
+        table.add_row(str(field), str(value))
+    console.print(table)
+
+
+def save_run_artifacts(
+    *,
+    work_dir: Path,
+    selected_inputs_df: pd.DataFrame,
+    staging_manifest_df: pd.DataFrame,
+    preflight_df: pd.DataFrame,
+    output_inventory_df: pd.DataFrame,
+    summary: dict[str, Any],
+    profiling_payload: dict[str, Any],
+) -> None:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    selected_inputs_df.to_csv(work_dir / "selected_inputs.csv", index=False)
+    staging_manifest_df.to_csv(work_dir / "staging_manifest.csv", index=False)
+    preflight_df.to_csv(work_dir / "preflight.csv", index=False)
+    output_inventory_df.to_csv(work_dir / "output_inventory.csv", index=False)
+    write_json(work_dir / "profiling.json", profiling_payload)
+    write_json(work_dir / "run_summary.json", summary)
+
+
+def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) -> None:
+    console = console or Console()
+    project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
+
+    repo_dir = normalize_path(cfg.get("repo_dir"), project_root)
+    input_image_dir = normalize_path(cfg.get("input_image_dir"), project_root)
+    work_dir = normalize_path(cfg.get("work_dir"), project_root)
+    if repo_dir is None or input_image_dir is None or work_dir is None:
+        raise RuntimeError("Preset must define repo_dir, input_image_dir, and work_dir.")
+
+    helper_module = load_digitize_helper_module(repo_dir)
+    model_dir = resolve_model_dir(cfg, project_root, repo_dir)
+    model_results_dir = model_dir / "nnUNet_results"
+    dataset_name = str(cfg.get("dataset_name", "")).strip() or infer_dataset_name(model_results_dir)
+    trainer_name = str(cfg.get("trainer_name", "nnUNetTrainer"))
+    configuration = str(cfg.get("configuration", "2d"))
+    plans_name = str(cfg.get("plans_name", "nnUNetPlans"))
+    checkpoint_name = str(cfg.get("checkpoint_name", "checkpoint_final.pth"))
+    device = str(cfg.get("device", "cuda"))
+    folds = list(cfg.get("folds", [0]))
+    npp = int(cfg.get("npp", 3))
+    nps = int(cfg.get("nps", 3))
+    images_per_chunk = int(cfg.get("images_per_chunk", -1))
+    allow_failures = bool(cfg.get("allow_failures", True))
+    profiling_enabled = bool(cfg.get("profiling_enabled", True))
+    profiling_mode = str(cfg.get("profiling_mode", "stage+gpu"))
+
+    staged_input_dir = normalize_path(cfg.get("run_input_dir"), project_root) or (work_dir / "input").resolve()
+    segmentation_workspace_dir = (work_dir / "segmentation_workspace").resolve()
+    raw_mask_dir = (work_dir / "segmentation_raw").resolve()
+    overlay_dir = (work_dir / "segmentation_overlay").resolve()
+    digitized_dir = normalize_path(cfg.get("run_output_dir"), project_root) or (work_dir / "digitized").resolve()
+    profiler_trace_dir = normalize_path(cfg.get("profiler_trace_dir"), project_root) or (work_dir / "profiler_traces").resolve()
+
+    selected_inputs_df = collect_input_inventory(
+        input_image_dir,
+        image_prefixes=tuple(cfg.get("image_prefixes", [])),
+        sort_by=str(cfg.get("sort_by", "name")),
+    )
+    max_iters = int(cfg.get("max_iters", -1))
+    if max_iters >= 0:
+        selected_inputs_df = selected_inputs_df.head(max_iters).copy()
+    selected_inputs_df = selected_inputs_df.reset_index(drop=True)
+    if selected_inputs_df.empty:
+        raise RuntimeError("No input images selected. Check input_image_dir, image_prefixes, or max_iters.")
+
+    print_run_table(
+        console,
+        "ECG Digitizer Batched Inference",
+        [
+            ("Preset", preset_path),
+            ("Input Image Dir", input_image_dir),
+            ("Selected Images", len(selected_inputs_df)),
+            ("Repo Dir", repo_dir),
+            ("Model Dir", model_dir),
+            ("Work Dir", work_dir),
+            ("Images Per Chunk", images_per_chunk),
+            ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
+        ],
+    )
+
+    tracker = StageProgressTracker(
+        work_dir=work_dir,
+        workflow="ecg_digitiser_batch",
+        stage_names=[
+            "collect_input_inventory",
+            "preflight",
+            "stage_selected_inputs",
+            "run_batched_segmentation",
+            "digitize_predictions",
+            "collect_output_inventory",
+            "write_summary",
+        ],
+        console=console,
+        metadata={
+            "preset_path": preset_path,
+            "repo_dir": repo_dir,
+            "model_dir": model_dir,
+            "profiling_enabled": profiling_enabled,
+            "profiling_mode": profiling_mode,
+        },
+    )
+
+    tracker.start_stage("collect_input_inventory", detail={"input_image_dir": input_image_dir})
+    tracker.complete_stage("collect_input_inventory", result={"selected_images": int(len(selected_inputs_df))})
+
+    digitize_entrypoint = repo_dir / "src" / "run" / "digitize.py"
+    tracker.start_stage("preflight", detail={"digitize_entrypoint": digitize_entrypoint})
+    try:
+        preflight_df = compute_preflight_table(
+            input_image_dir=input_image_dir,
+            repo_dir=repo_dir,
+            model_dir=model_dir,
+            model_results_dir=model_results_dir,
+            digitize_entrypoint=digitize_entrypoint,
+        )
+        console.print("[bold]Preflight[/bold]")
+        console.print(preflight_df.to_string(index=False))
+        assert_preflight_ready(preflight_df)
+    except Exception as exc:
+        tracker.fail_stage("preflight", exc)
+        raise
+    tracker.complete_stage("preflight", result={"checks": int(len(preflight_df))})
+
+    if bool(cfg.get("overwrite_run_output", True)):
+        for path in (segmentation_workspace_dir, raw_mask_dir, overlay_dir, digitized_dir, profiler_trace_dir):
+            if path.exists():
+                shutil.rmtree(path)
+
+    staging_manifest_df = tracker.run_stage(
+        "stage_selected_inputs",
+        lambda: stage_selected_inputs(
+            selected_inputs_df,
+            run_input_dir=staged_input_dir,
+            allow_failures=allow_failures,
+            helper_module=helper_module,
+        ),
+        detail={"run_input_dir": staged_input_dir},
+    )
+
+    staged_df = staging_manifest_df[staging_manifest_df["status"] == "staged"].copy().reset_index(drop=True)
+    chunks = chunk_case_records(staged_df, images_per_chunk)
+    segmentation_workspace_dir.mkdir(parents=True, exist_ok=True)
+    raw_mask_dir.mkdir(parents=True, exist_ok=True)
+    overlay_dir.mkdir(parents=True, exist_ok=True)
+    digitized_dir.mkdir(parents=True, exist_ok=True)
+
+    env = os.environ.copy()
+    env["nnUNet_results"] = str(model_results_dir)
+
+    segmentation_chunk_profiles: list[dict[str, Any]] = []
+
+    def run_batched_segmentation() -> list[dict[str, Any]]:
+        chunk_profiles: list[dict[str, Any]] = []
+        total_chunks = max(len(chunks), 1)
+        for part_id, chunk_df in enumerate(chunks):
+            case_ids = chunk_df["record_id"].tolist()
+            command = build_segmentation_command(
+                staged_input_dir=staged_input_dir,
+                segmentation_workspace_dir=segmentation_workspace_dir,
+                dataset_name=dataset_name,
+                folds=folds,
+                trainer_name=trainer_name,
+                configuration=configuration,
+                plans_name=plans_name,
+                checkpoint_name=checkpoint_name,
+                npp=npp,
+                nps=nps,
+                device=device,
+                num_parts=total_chunks,
+                part_id=part_id,
+            )
+            gpu_before = query_gpu_snapshot(device) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
+            started = time.time()
+            completed = run_command(command, cwd=repo_dir, env=env, check=False)
+            duration_sec = round(time.time() - started, 4)
+            gpu_after = query_gpu_snapshot(device) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
+
+            chunk_profile = {
+                "part_id": part_id,
+                "num_parts": total_chunks,
+                "image_count": int(len(chunk_df)),
+                "case_ids": case_ids,
+                "command_text": shell_join(command),
+                "duration_sec": duration_sec,
+                "images_per_sec": round(len(chunk_df) / duration_sec, 4) if duration_sec > 0 else None,
+                "returncode": int(completed.returncode),
+                "stdout_tail": (completed.stdout or "")[-2000:],
+                "stderr_tail": (completed.stderr or "")[-2000:],
+                "gpu_before": gpu_before,
+                "gpu_after": gpu_after,
+            }
+            chunk_profiles.append(chunk_profile)
+
+            tracker.update_stage(
+                "run_batched_segmentation",
+                detail={
+                    "progress": {
+                        "completed_chunks": part_id + 1,
+                        "total_chunks": total_chunks,
+                    }
+                },
+                result={"latest_chunk": chunk_profile},
+                message=f"Segmentation chunk {part_id + 1}/{total_chunks} finished",
+            )
+
+            if completed.returncode != 0 and not allow_failures:
+                raise RuntimeError(
+                    f"Batched segmentation failed for chunk {part_id} with return code {completed.returncode}."
+                )
+
+        successful_chunks = [profile for profile in chunk_profiles if profile["returncode"] == 0]
+        if not successful_chunks:
+            raise RuntimeError("All batched segmentation chunks failed.")
+        return chunk_profiles
+
+    segmentation_chunk_profiles = tracker.run_stage(
+        "run_batched_segmentation",
+        run_batched_segmentation,
+        detail={"dataset_name": dataset_name, "trainer_name": trainer_name, "configuration": configuration},
+    )
+
+    postprocess_profiles: list[dict[str, Any]] = []
+
+    def digitize_predictions() -> list[dict[str, Any]]:
+        profiles: list[dict[str, Any]] = []
+        total_rows = len(staged_df)
+        for index, row in enumerate(staged_df.to_dict("records"), start=1):
+            started = time.time()
+            try:
+                result = process_prediction_row(
+                    row,
+                    helper_module=helper_module,
+                    segmentation_workspace_dir=segmentation_workspace_dir,
+                    raw_mask_dir=raw_mask_dir,
+                    overlay_dir=overlay_dir,
+                    digitized_dir=digitized_dir,
+                    profiling_mode=profiling_mode,
+                    profiler_trace_dir=profiler_trace_dir,
+                    enable_torch_profiler=profiling_enabled and profiling_mode == "torch" and index <= int(cfg.get("torch_profiler_max_images", 4)),
+                )
+                result["status"] = "completed"
+                result["duration_sec"] = round(time.time() - started, 4)
+            except Exception as exc:
+                result = {
+                    "record_id": str(row["record_id"]),
+                    "status": "failed",
+                    "duration_sec": round(time.time() - started, 4),
+                    "error": str(exc),
+                }
+                if not allow_failures:
+                    raise
+            profiles.append(result)
+            tracker.update_stage(
+                "digitize_predictions",
+                detail={
+                    "progress": {
+                        "processed_images": index,
+                        "total_images": total_rows,
+                    }
+                },
+                result={"latest_record": result},
+                message=f"Digitized {index}/{total_rows} images",
+            )
+
+        successful = [profile for profile in profiles if profile["status"] == "completed"]
+        if not successful:
+            raise RuntimeError("No predictions were successfully digitized.")
+        return profiles
+
+    postprocess_profiles = tracker.run_stage(
+        "digitize_predictions",
+        digitize_predictions,
+        detail={"segmentation_workspace_dir": segmentation_workspace_dir, "digitized_dir": digitized_dir},
+    )
+
+    output_inventory_df = tracker.run_stage(
+        "collect_output_inventory",
+        lambda: collect_output_inventory(
+            {
+                "segmentation_raw": raw_mask_dir,
+                "segmentation_overlay": overlay_dir,
+                "digitized": digitized_dir,
+            }
+        ),
+        detail={"work_dir": work_dir},
+    )
+
+    successful_postprocess = [profile for profile in postprocess_profiles if profile["status"] == "completed"]
+    total_duration_sec = sum(float(profile["duration_sec"]) for profile in segmentation_chunk_profiles if profile["returncode"] == 0) + sum(
+        float(profile["duration_sec"]) for profile in successful_postprocess
+    )
+    profiling_payload = {
+        "profiling_enabled": profiling_enabled,
+        "profiling_mode": profiling_mode if profiling_enabled else "none",
+        "device": {
+            "requested": device,
+            "torch_cuda_available": torch.cuda.is_available(),
+            "torch_cuda_device_count": torch.cuda.device_count() if torch.cuda.is_available() else 0,
+            "torch_cuda_device_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        },
+        "stage_durations": build_stage_profile_summary(tracker),
+        "segmentation_chunks": segmentation_chunk_profiles,
+        "postprocess_records": postprocess_profiles,
+        "totals": {
+            "selected_images": int(len(selected_inputs_df)),
+            "staged_images": int(len(staged_df)),
+            "segmentation_chunk_count": int(len(segmentation_chunk_profiles)),
+            "successful_digitized_images": int(len(successful_postprocess)),
+            "failed_digitized_images": int(len(postprocess_profiles) - len(successful_postprocess)),
+            "combined_profiled_duration_sec": round(total_duration_sec, 4),
+            "images_per_sec": round(len(successful_postprocess) / total_duration_sec, 4) if total_duration_sec > 0 else None,
+        },
+    }
+
+    summary = {
+        "preset_path": str(preset_path),
+        "repo_dir": str(repo_dir),
+        "input_image_dir": str(input_image_dir),
+        "model_dir": str(model_dir),
+        "work_dir": str(work_dir),
+        "staged_input_dir": str(staged_input_dir),
+        "segmentation_workspace_dir": str(segmentation_workspace_dir),
+        "raw_mask_dir": str(raw_mask_dir),
+        "overlay_dir": str(overlay_dir),
+        "digitized_dir": str(digitized_dir),
+        "selected_images": int(len(selected_inputs_df)),
+        "staged_images": int(len(staged_df)),
+        "digitized_images": int(len(successful_postprocess)),
+        "output_files": int(len(output_inventory_df)),
+        "dataset_name": dataset_name,
+        "trainer_name": trainer_name,
+        "configuration": configuration,
+        "plans_name": plans_name,
+        "checkpoint_name": checkpoint_name,
+        "profiling_path": str((work_dir / "profiling.json").resolve()),
+        "profiling": profiling_payload["totals"],
+    }
+
+    tracker.run_stage(
+        "write_summary",
+        lambda: save_run_artifacts(
+            work_dir=work_dir,
+            selected_inputs_df=selected_inputs_df,
+            staging_manifest_df=staging_manifest_df,
+            preflight_df=preflight_df,
+            output_inventory_df=output_inventory_df,
+            summary=summary,
+            profiling_payload=profiling_payload,
+        ),
+        detail={"work_dir": work_dir},
+    )
+
+    tracker.complete_run(summary=summary)
+    console.print(f"[green]Completed batched ECG digitizer inference.[/green] Summary: {work_dir / 'run_summary.json'}")
+
+
+def main() -> None:
+    args = build_parser().parse_args()
+    preset_path = Path(args.preset).expanduser().resolve()
+    cfg = resolve_inference_config(preset_path)
+    run(cfg, preset_path)
+
+
+if __name__ == "__main__":
+    main()
