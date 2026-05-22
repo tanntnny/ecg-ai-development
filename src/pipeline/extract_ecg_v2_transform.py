@@ -138,6 +138,77 @@ def translated_points_to_df(points_by_lead: Mapping[str, np.ndarray]) -> pd.Data
     return pd.DataFrame(rows, columns=["lead", "x", "y"])
 
 
+def _count_points_outside_bounds(
+    points_by_lead: Mapping[str, np.ndarray],
+    *,
+    width: float,
+    height: float,
+) -> int:
+    invalid = 0
+    for points in points_by_lead.values():
+        pts = np.asarray(points, dtype=np.float32)
+        if pts.size == 0:
+            continue
+        mask = (
+            np.isfinite(pts[:, 0])
+            & np.isfinite(pts[:, 1])
+            & (pts[:, 0] >= 0.0)
+            & (pts[:, 0] < float(width))
+            & (pts[:, 1] >= 0.0)
+            & (pts[:, 1] < float(height))
+        )
+        invalid += int((~mask).sum())
+    return invalid
+
+
+def resolve_points_for_image(
+    image_path: Path,
+    points_csv: Path,
+    *,
+    points_reference_width: float,
+    points_reference_height: float,
+) -> tuple[dict[str, np.ndarray], str]:
+    image = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        raise RuntimeError(f"Unreadable image: {image_path}")
+
+    raw_points = _load_points(points_csv)
+    image_height, image_width = image.shape[:2]
+    outside_reference = _count_points_outside_bounds(
+        raw_points,
+        width=points_reference_width,
+        height=points_reference_height,
+    )
+    outside_image = _count_points_outside_bounds(
+        raw_points,
+        width=float(image_width),
+        height=float(image_height),
+    )
+
+    if outside_reference == 0:
+        mapped = _map_points_from_canvas_to_image(
+            raw_points,
+            image_width=float(image_width),
+            image_height=float(image_height),
+            canvas_width=points_reference_width,
+            canvas_height=points_reference_height,
+        )
+        return mapped, "reference_canvas"
+
+    if outside_image == 0:
+        return clone_points(raw_points), "image_space"
+
+    raise RuntimeError(
+        "\n".join(
+            [
+                f"{points_csv.name} does not match either supported coordinate space.",
+                f"Reference canvas: {points_reference_width:g}x{points_reference_height:g}, outside_count={outside_reference}",
+                f"Image space: {image_width}x{image_height}, outside_count={outside_image}",
+            ]
+        )
+    )
+
+
 def translate_points_for_image(
     image_path: Path,
     points_csv: Path,
@@ -145,21 +216,13 @@ def translate_points_for_image(
     points_reference_width: float,
     points_reference_height: float,
 ) -> dict[str, np.ndarray]:
-    points = _load_points(
+    points, _ = resolve_points_for_image(
+        image_path,
         points_csv,
-        canvas_width=points_reference_width,
-        canvas_height=points_reference_height,
+        points_reference_width=points_reference_width,
+        points_reference_height=points_reference_height,
     )
-    image = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
-    if image is None:
-        raise RuntimeError(f"Unreadable image: {image_path}")
-    return _map_points_from_canvas_to_image(
-        points,
-        image_width=float(image.shape[1]),
-        image_height=float(image.shape[0]),
-        canvas_width=points_reference_width,
-        canvas_height=points_reference_height,
-    )
+    return points
 
 
 def recompute_transformed_case(
@@ -168,7 +231,7 @@ def recompute_transformed_case(
     *,
     config: Mapping[str, Any],
 ) -> dict[str, Any]:
-    translated_points = translate_points_for_image(
+    translated_points, input_coordinate_space = resolve_points_for_image(
         image_path,
         points_csv,
         points_reference_width=float(config["points_reference_width"]),
@@ -332,6 +395,7 @@ def recompute_transformed_case(
 
     return {
         "translated_points": translated_points,
+        "input_coordinate_space": input_coordinate_space,
         "final_prethreshold_img": final_prethreshold_img,
         "final_prethreshold_points": final_prethreshold_points,
         "binary_img": binary_img,

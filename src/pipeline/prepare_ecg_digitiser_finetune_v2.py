@@ -284,6 +284,7 @@ def run(cfg: Any) -> None:
                         "transformed_rows": int(len(transformed_df)),
                         "image_height": int(transformed_image.shape[0]),
                         "image_width": int(transformed_image.shape[1]),
+                        "input_coordinate_space": str(transformed.get("input_coordinate_space", "")),
                     }
                 )
                 if lead_count != len(EXPECTED_LEADS):
@@ -314,6 +315,13 @@ def run(cfg: Any) -> None:
                         "current_case": case_name,
                     }
                 },
+            )
+
+        if not prepared_cases:
+            reason_counts = pd.DataFrame(manifest_rows)["reason"].fillna("").value_counts().head(5).to_dict()
+            raise RuntimeError(
+                "No valid fine-tune cases were prepared. Top skip reasons: "
+                + ", ".join(f"{reason} ({count})" for reason, count in reason_counts.items() if reason)
             )
 
         assignments = build_split_assignments([item["case_name"] for item in prepared_cases], seed=split_seed)

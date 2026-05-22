@@ -17,6 +17,7 @@ from src.pipeline.config import load_preset, merge_stage_config
 from src.pipeline.ecg_digitiser_support import StageProgressTracker
 import src.pipeline.prepare_ecg_digitiser_finetune_v2 as finetune_prepare_module
 import src.pipeline.prepare_ecg_digitiser_data as prepare_module
+import src.pipeline.extract_ecg_v2_transform as finetune_transform_module
 from src.pipeline.preprocess_ecg import run as run_preprocess_pipeline
 
 
@@ -281,6 +282,54 @@ def test_run_pipeline_prepare_ecg_digitiser_finetune_v2_writes_dataset_and_split
     assert len(splits) == 1
     assert len(splits[0]["train"]) == 8
     assert len(splits[0]["val"]) == 1
+
+
+def test_resolve_points_for_image_accepts_image_space_csv(tmp_path: Path) -> None:
+    image_path = tmp_path / "sample.png"
+    Image.fromarray(np.full((2000, 3000), 255, dtype=np.uint8), mode="L").save(image_path)
+    points_csv = tmp_path / "sample.csv"
+    pd.DataFrame(
+        [
+            {"lead": "I", "x": 1200.0, "y": 850.0},
+            {"lead": "I", "x": 2400.0, "y": 1290.0},
+        ]
+    ).to_csv(points_csv, index=False)
+
+    points, coordinate_space = finetune_transform_module.resolve_points_for_image(
+        image_path,
+        points_csv,
+        points_reference_width=1000.0,
+        points_reference_height=600.0,
+    )
+
+    assert coordinate_space == "image_space"
+    np.testing.assert_allclose(points["I"], np.asarray([[1200.0, 850.0], [2400.0, 1290.0]], dtype=np.float32))
+
+
+def test_resolve_points_for_image_maps_reference_canvas_csv(tmp_path: Path) -> None:
+    image_path = tmp_path / "sample.png"
+    Image.fromarray(np.full((200, 400), 255, dtype=np.uint8), mode="L").save(image_path)
+    points_csv = tmp_path / "sample.csv"
+    pd.DataFrame(
+        [
+            {"lead": "I", "x": 100.0, "y": 100.0},
+            {"lead": "I", "x": 900.0, "y": 500.0},
+        ]
+    ).to_csv(points_csv, index=False)
+
+    points, coordinate_space = finetune_transform_module.resolve_points_for_image(
+        image_path,
+        points_csv,
+        points_reference_width=1000.0,
+        points_reference_height=600.0,
+    )
+
+    assert coordinate_space == "reference_canvas"
+    assert points["I"].shape == (2, 2)
+    assert np.all(points["I"][:, 0] >= 0.0)
+    assert np.all(points["I"][:, 0] < 400.0)
+    assert np.all(points["I"][:, 1] >= 0.0)
+    assert np.all(points["I"][:, 1] < 200.0)
 
 
 def test_build_rows_normalizes_cv_risk_field(tmp_path: Path) -> None:
