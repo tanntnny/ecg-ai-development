@@ -1,0 +1,383 @@
+from __future__ import annotations
+
+import json
+import math
+import random
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+import pandas as pd
+import rootutils
+from PIL import Image
+from rich.console import Console
+from rich.table import Table
+
+from src.pipeline.config import to_namespace
+from src.pipeline.ecg_digitiser_dataset import LEAD_LABEL_MAPPING, validate_nnunet_dataset_channels
+from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
+from src.pipeline.extract_ecg import LEAD_ORDER, _find_points_csv
+from src.pipeline.extract_ecg_v2_transform import (
+    load_transform_config,
+    recompute_transformed_case,
+    translated_points_to_df,
+)
+
+
+WORKFLOW_NAME = "prepare_ecg_digitiser_finetune_v2"
+DEFAULT_DATASET_ID = 501
+DEFAULT_DATASET_NAME = "Dataset501_ExtractedECGV2"
+EXPECTED_LEADS = tuple(LEAD_ORDER)
+
+
+def _resolve_project_root() -> Path:
+    return Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
+
+
+def _table(console: Console, rows: list[tuple[str, Any]]) -> None:
+    table = Table(title="ECG Digitiser Fine-Tune V2 Dataset Prep")
+    table.add_column("Field")
+    table.add_column("Value")
+    for field, value in rows:
+        table.add_row(str(field), str(value))
+    console.print(table)
+
+
+def _case_name_for_image(image_path: Path) -> str:
+    return image_path.stem
+
+
+def _list_image_files(image_dir: Path) -> list[Path]:
+    return sorted(path for path in image_dir.iterdir() if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg"})
+
+
+def validate_source_inventory(
+    *,
+    image_dir: Path,
+    points_dir: Path,
+    fallback_prefix_match: bool,
+) -> dict[str, Any]:
+    if not image_dir.is_dir():
+        raise FileNotFoundError(f"Source image dir not found: {image_dir}")
+    if not points_dir.is_dir():
+        raise FileNotFoundError(f"Source points dir not found: {points_dir}")
+
+    image_files = _list_image_files(image_dir)
+    if not image_files:
+        raise RuntimeError(f"No image files found under: {image_dir}")
+
+    pairable = 0
+    missing = 0
+    for image_path in image_files:
+        points_csv = _find_points_csv(image_path.stem, points_dir, fallback_prefix_match=fallback_prefix_match)
+        if points_csv is None:
+            missing += 1
+        else:
+            pairable += 1
+
+    if pairable <= 0:
+        raise RuntimeError(f"No pairable image/points cases found between {image_dir} and {points_dir}")
+
+    return {
+        "image_count": len(image_files),
+        "pairable_count": pairable,
+        "missing_points_count": missing,
+    }
+
+
+def build_split_assignments(case_names: list[str], *, seed: int) -> dict[str, str]:
+    shuffled = list(sorted(case_names))
+    rng = random.Random(seed)
+    rng.shuffle(shuffled)
+
+    total = len(shuffled)
+    train_count = int(total * 0.8)
+    val_count = int(total * 0.1)
+    test_count = total - train_count - val_count
+
+    assignments: dict[str, str] = {}
+    for index, case_name in enumerate(shuffled):
+        if index < train_count:
+            assignments[case_name] = "train"
+        elif index < train_count + val_count:
+            assignments[case_name] = "val"
+        else:
+            assignments[case_name] = "test"
+
+    assert len(assignments) == total
+    assert sum(1 for split in assignments.values() if split == "test") == test_count
+    return assignments
+
+
+def _draw_dense_polyline(mask: np.ndarray, points: np.ndarray, label_value: int) -> None:
+    if points.size == 0:
+        return
+    finite = np.isfinite(points[:, 0]) & np.isfinite(points[:, 1])
+    if not bool(np.any(finite)):
+        return
+    pts = np.round(points[finite]).astype(np.int32)
+    if pts.shape[0] == 0:
+        return
+    pts[:, 0] = np.clip(pts[:, 0], 0, mask.shape[1] - 1)
+    pts[:, 1] = np.clip(pts[:, 1], 0, mask.shape[0] - 1)
+    if pts.shape[0] == 1:
+        mask[pts[0, 1], pts[0, 0]] = label_value
+        return
+    cv2.polylines(mask, [pts.reshape(-1, 1, 2)], False, int(label_value), 1, cv2.LINE_8)
+    for point in pts[:: max(int(math.ceil(pts.shape[0] / 1200.0)), 1)]:
+        cv2.circle(mask, (int(point[0]), int(point[1])), 1, int(label_value), -1, cv2.LINE_8)
+
+
+def _count_nonempty_leads(points_by_lead: dict[str, np.ndarray]) -> int:
+    count = 0
+    for lead in EXPECTED_LEADS:
+        points = points_by_lead.get(lead)
+        if points is None:
+            continue
+        if np.asarray(points).size > 0:
+            count += 1
+    return count
+
+
+def rasterize_multilabel_mask(points_by_lead: dict[str, np.ndarray], *, shape: tuple[int, int]) -> np.ndarray:
+    height, width = shape
+    if height <= 0 or width <= 0:
+        raise ValueError(f"Invalid mask shape: {(height, width)}")
+    mask = np.zeros((height, width), dtype=np.uint8)
+    for lead in EXPECTED_LEADS:
+        label_value = LEAD_LABEL_MAPPING[lead]
+        _draw_dense_polyline(mask, np.asarray(points_by_lead.get(lead, np.zeros((0, 2), dtype=np.float32))), label_value)
+    return mask
+
+
+def _prepare_output_dirs(dataset_output_dir: Path) -> dict[str, Path]:
+    folders = {
+        "imagesTr": dataset_output_dir / "imagesTr",
+        "labelsTr": dataset_output_dir / "labelsTr",
+        "imagesTs": dataset_output_dir / "imagesTs",
+        "labelsTs": dataset_output_dir / "labelsTs",
+    }
+    for folder in folders.values():
+        folder.mkdir(parents=True, exist_ok=True)
+    return folders
+
+
+def _write_dataset_json(dataset_output_dir: Path, num_training: int) -> Path:
+    dataset_json_path = dataset_output_dir / "dataset.json"
+    dataset_json = {
+        "channel_names": {"0": "Signals"},
+        "labels": {"background": 0, **LEAD_LABEL_MAPPING},
+        "numTraining": int(num_training),
+        "file_ending": ".png",
+    }
+    dataset_json_path.write_text(json.dumps(dataset_json, indent=2) + "\n", encoding="utf-8")
+    return dataset_json_path
+
+
+def _resolve_cfg_value(cfg: Any, key: str, default: Any = None) -> Any:
+    return getattr(cfg, key, default)
+
+
+def run(cfg: Any) -> None:
+    console = Console()
+    project_root = _resolve_project_root()
+    pipeline_cfg = cfg.pipeline
+
+    image_dir = normalize_path(_resolve_cfg_value(pipeline_cfg, "source_image_dir"), project_root)
+    points_dir = normalize_path(_resolve_cfg_value(pipeline_cfg, "source_points_dir"), project_root)
+    extract_preset_path = normalize_path(_resolve_cfg_value(pipeline_cfg, "extract_preset_path"), project_root)
+    dataset_output_dir = normalize_path(_resolve_cfg_value(pipeline_cfg, "dataset_output_dir"), project_root)
+    work_dir = normalize_path(_resolve_cfg_value(pipeline_cfg, "work_dir"), project_root)
+    if image_dir is None or points_dir is None or extract_preset_path is None or dataset_output_dir is None or work_dir is None:
+        raise RuntimeError(
+            "source_image_dir, source_points_dir, extract_preset_path, dataset_output_dir, and work_dir are required."
+        )
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    dataset_output_dir.mkdir(parents=True, exist_ok=True)
+    fallback_prefix_match = bool(_resolve_cfg_value(pipeline_cfg, "fallback_prefix_match", True))
+    split_seed = int(_resolve_cfg_value(pipeline_cfg, "split_seed", 42))
+    dataset_name = str(_resolve_cfg_value(pipeline_cfg, "dataset_name", DEFAULT_DATASET_NAME))
+    dataset_id = int(_resolve_cfg_value(pipeline_cfg, "dataset_id", DEFAULT_DATASET_ID))
+    if dataset_output_dir.name != dataset_name:
+        raise RuntimeError(f"dataset_output_dir must end with dataset_name '{dataset_name}'.")
+    if not extract_preset_path.is_file():
+        raise FileNotFoundError(f"Extract preset not found: {extract_preset_path}")
+
+    source_summary = validate_source_inventory(
+        image_dir=image_dir,
+        points_dir=points_dir,
+        fallback_prefix_match=fallback_prefix_match,
+    )
+    transform_config = load_transform_config(extract_preset_path)
+    image_files = _list_image_files(image_dir)
+
+    _table(
+        console,
+        [
+            ("Source Image Dir", image_dir),
+            ("Source Points Dir", points_dir),
+            ("Extract Preset", extract_preset_path),
+            ("Dataset Output Dir", dataset_output_dir),
+            ("Work Dir", work_dir),
+            ("Dataset ID", dataset_id),
+            ("Split Seed", split_seed),
+            ("Image Count", source_summary["image_count"]),
+            ("Pairable Count", source_summary["pairable_count"]),
+        ],
+    )
+
+    tracker = StageProgressTracker(
+        work_dir=work_dir,
+        workflow=WORKFLOW_NAME,
+        stage_names=["validate_sources", "prepare_dataset", "write_summary"],
+        console=console,
+        metadata={
+            "dataset_id": dataset_id,
+            "dataset_name": dataset_name,
+            "dataset_output_dir": str(dataset_output_dir),
+            "extract_preset_path": str(extract_preset_path),
+            "split_seed": split_seed,
+        },
+    )
+
+    tracker.run_stage("validate_sources", lambda: source_summary)
+
+    def prepare_dataset() -> dict[str, Any]:
+        output_dirs = _prepare_output_dirs(dataset_output_dir)
+        manifest_rows: list[dict[str, Any]] = []
+        prepared_cases: list[dict[str, Any]] = []
+
+        total = len(image_files)
+        for index, image_path in enumerate(image_files, start=1):
+            case_name = _case_name_for_image(image_path)
+            points_csv = _find_points_csv(case_name, points_dir, fallback_prefix_match=fallback_prefix_match)
+            row: dict[str, Any] = {
+                "case_name": case_name,
+                "source_image_path": str(image_path.resolve()),
+                "source_points_path": str(points_csv.resolve()) if points_csv is not None else "",
+                "status": "skipped",
+                "reason": "",
+                "split": "",
+                "lead_count": 0,
+                "transformed_rows": 0,
+                "image_height": 0,
+                "image_width": 0,
+            }
+            if points_csv is None:
+                row["reason"] = "no_matching_points_csv"
+                manifest_rows.append(row)
+                continue
+
+            try:
+                transformed = recompute_transformed_case(image_path, points_csv, config=transform_config)
+                transformed_points = transformed["final_prethreshold_points"]
+                transformed_df = translated_points_to_df(transformed_points)
+                transformed_image = np.asarray(transformed["final_prethreshold_img"], dtype=np.uint8)
+                if transformed_df.empty:
+                    raise RuntimeError("Transformed points are empty after rotate/crop/trim")
+                lead_count = _count_nonempty_leads(transformed_points)
+                row.update(
+                    {
+                        "lead_count": lead_count,
+                        "transformed_rows": int(len(transformed_df)),
+                        "image_height": int(transformed_image.shape[0]),
+                        "image_width": int(transformed_image.shape[1]),
+                    }
+                )
+                if lead_count != len(EXPECTED_LEADS):
+                    row["reason"] = "expected_12_unique_leads"
+                    manifest_rows.append(row)
+                    continue
+
+                prepared_cases.append(
+                    {
+                        "case_name": case_name,
+                        "image": transformed_image,
+                        "points": transformed_points,
+                        "manifest": row,
+                    }
+                )
+                row["status"] = "prepared"
+                manifest_rows.append(row)
+            except Exception as exc:
+                row["reason"] = str(exc)
+                manifest_rows.append(row)
+
+            tracker.update_stage(
+                "prepare_dataset",
+                detail={
+                    "progress": {
+                        "completed": index,
+                        "total": total,
+                        "current_case": case_name,
+                    }
+                },
+            )
+
+        assignments = build_split_assignments([item["case_name"] for item in prepared_cases], seed=split_seed)
+        for item in prepared_cases:
+            case_name = str(item["case_name"])
+            split = assignments[case_name]
+            manifest = item["manifest"]
+            manifest["split"] = split
+            image_name = f"{case_name}_0000.png"
+            label_name = f"{case_name}.png"
+            if split == "test":
+                image_path = output_dirs["imagesTs"] / image_name
+                label_path = output_dirs["labelsTs"] / label_name
+            else:
+                image_path = output_dirs["imagesTr"] / image_name
+                label_path = output_dirs["labelsTr"] / label_name
+
+            mask = rasterize_multilabel_mask(
+                {lead: np.asarray(item["points"].get(lead, np.zeros((0, 2), dtype=np.float32))) for lead in EXPECTED_LEADS},
+                shape=(int(item["image"].shape[0]), int(item["image"].shape[1])),
+            )
+            Image.fromarray(np.asarray(item["image"], dtype=np.uint8), mode="L").save(image_path)
+            Image.fromarray(mask, mode="L").save(label_path)
+
+        manifest_df = pd.DataFrame(manifest_rows)
+        manifest_path = work_dir / "case_manifest.csv"
+        manifest_df.to_csv(manifest_path, index=False)
+
+        splits_payload = [
+            {
+                "train": [item["case_name"] for item in prepared_cases if assignments[item["case_name"]] == "train"],
+                "val": [item["case_name"] for item in prepared_cases if assignments[item["case_name"]] == "val"],
+            }
+        ]
+        splits_path = work_dir / "splits_final.json"
+        write_json(splits_path, splits_payload)
+        _write_dataset_json(
+            dataset_output_dir,
+            num_training=sum(1 for split in assignments.values() if split in {"train", "val"}),
+        )
+        validation = validate_nnunet_dataset_channels(dataset_output_dir)
+
+        split_counts = {
+            split: sum(1 for assigned in assignments.values() if assigned == split)
+            for split in ("train", "val", "test")
+        }
+        summary = {
+            "dataset_output_dir": str(dataset_output_dir),
+            "dataset_id": dataset_id,
+            "dataset_name": dataset_name,
+            "manifest_path": str(manifest_path),
+            "splits_path": str(splits_path),
+            "source_count": len(image_files),
+            "prepared_count": len(prepared_cases),
+            "skipped_count": int(sum(1 for row in manifest_rows if row["status"] != "prepared")),
+            "split_counts": split_counts,
+            "validation": validation,
+        }
+        return summary
+
+    prep_summary = tracker.run_stage("prepare_dataset", prepare_dataset)
+    tracker.run_stage("write_summary", lambda: write_json(work_dir / "run_summary.json", prep_summary))
+    tracker.complete_run(summary=prep_summary)
+
+
+def build_runtime_namespace(cfg: dict[str, Any]) -> Any:
+    return to_namespace({"pipeline": cfg})

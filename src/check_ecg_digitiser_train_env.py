@@ -14,6 +14,8 @@ from src.pipeline.ecg_digitiser_support import default_python, normalize_path
 from src.train_digitiser import (
     build_missing_nnunet_checkout_message,
     build_missing_nnunet_clis_message,
+    resolve_pretrained_weights_path,
+    resolve_splits_file_path,
     resolve_trainer_name,
     required_nnunet_clis,
     resolve_nnunet_dir,
@@ -41,6 +43,12 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     dataset_json_path = dataset_output_dir / "dataset.json"
     if not dataset_json_path.is_file():
         raise FileNotFoundError(f"Dataset metadata file not found: {dataset_json_path}")
+    pretrained_weights_path = resolve_pretrained_weights_path(cfg, project_root)
+    splits_file_path = resolve_splits_file_path(cfg, project_root)
+    if pretrained_weights_path is not None and not pretrained_weights_path.is_file():
+        raise FileNotFoundError(f"Pretrained weights not found: {pretrained_weights_path}")
+    if splits_file_path is not None and not splits_file_path.is_file():
+        raise FileNotFoundError(f"Custom splits file not found: {splits_file_path}")
 
     nnunet_dir = resolve_nnunet_dir(cfg, project_root)
     required_clis = required_nnunet_clis(cfg)
@@ -55,6 +63,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         ("Dataset Metadata", dataset_json_path),
         ("Bundled nnUNet Dir", nnunet_dir),
         ("Trainer", resolve_trainer_name(cfg)),
+        ("Pretrained Weights", pretrained_weights_path or ""),
+        ("Splits File", splits_file_path or ""),
         ("Python", python_bin),
     ]:
         table.add_row(field, str(value))

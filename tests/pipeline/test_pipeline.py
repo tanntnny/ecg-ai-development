@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+from PIL import Image
 import pytest
 import torch
 from scipy.io import wavfile
@@ -14,6 +15,7 @@ from src.pipeline import run_pipeline
 from src.pipeline.build_ecg_data_csv import _build_rows
 from src.pipeline.config import load_preset, merge_stage_config
 from src.pipeline.ecg_digitiser_support import StageProgressTracker
+import src.pipeline.prepare_ecg_digitiser_finetune_v2 as finetune_prepare_module
 import src.pipeline.prepare_ecg_digitiser_data as prepare_module
 from src.pipeline.preprocess_ecg import run as run_preprocess_pipeline
 
@@ -96,6 +98,19 @@ def test_digitiser_tiny_presets_define_full_record_single_image_training_run() -
     assert prepare_cfg["generator"]["args"][prepare_cfg["generator"]["args"].index("--num_images_per_ecg") + 1] == "1"
     assert train_cfg["dataset_output_dir"] == "outputs/ecg-digitiser-prepare-tiny/Dataset500_Signals"
     assert train_cfg["run_find_best_configuration"] is False
+
+
+def test_digitiser_finetune_v2_preset_uses_tiny_checkpoint_and_new_dataset() -> None:
+    preset = load_preset("conf/presets/ecg-digitiser-finetune-v2.toml")
+    preset["_path"] = "conf/presets/ecg-digitiser-finetune-v2.toml"
+    prepare_cfg = merge_stage_config(preset, "prepare_ecg_digitiser_finetune_v2")
+    train_cfg = merge_stage_config(preset, "ecg_digitiser_train")
+
+    assert prepare_cfg["dataset_name"] == "Dataset501_ExtractedECGV2"
+    assert prepare_cfg["split_seed"] == 42
+    assert train_cfg["dataset_id"] == 501
+    assert train_cfg["pretrained_weights"].endswith("checkpoint_best.pth")
+    assert train_cfg["splits_file"] == "outputs/ecg-digitiser-finetune-v2/splits_final.json"
 
 
 def test_stage_progress_tracker_reuses_validated_completed_stage(tmp_path: Path) -> None:
@@ -189,6 +204,83 @@ def test_run_pipeline_preprocess_points_csv(tmp_path: Path) -> None:
     assert tensor_path.is_file()
     tensor = torch.load(tensor_path)
     assert tuple(tensor.shape) == (12, 500)
+
+
+def test_run_pipeline_prepare_ecg_digitiser_finetune_v2_writes_dataset_and_splits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_image_dir = tmp_path / "raw" / "images"
+    source_points_dir = tmp_path / "raw" / "csv"
+    source_image_dir.mkdir(parents=True)
+    source_points_dir.mkdir(parents=True)
+
+    for index in range(11):
+        Image.fromarray(np.full((12, 18), 255, dtype=np.uint8), mode="L").save(source_image_dir / f"case_{index:02d}.png")
+        pd.DataFrame([{"lead": "I", "x": 1.0, "y": 1.0}]).to_csv(
+            source_points_dir / f"case_{index:02d}.csv",
+            index=False,
+        )
+
+    def fake_transform(image_path: Path, points_csv: Path, *, config: dict[str, object]) -> dict[str, object]:
+        stem = image_path.stem
+        lead_names = list(finetune_prepare_module.EXPECTED_LEADS)
+        if stem == "case_10":
+            lead_names = lead_names[:-1]
+        points = {
+            lead: np.asarray([[1.0, float(lead_index + 1)], [12.0, float(lead_index + 1)]], dtype=np.float32)
+            for lead_index, lead in enumerate(lead_names)
+        }
+        return {
+            "final_prethreshold_img": np.full((16, 24), 255, dtype=np.uint8),
+            "final_prethreshold_points": points,
+        }
+
+    monkeypatch.setattr(finetune_prepare_module, "load_transform_config", lambda preset_path: {"demo": True})
+    monkeypatch.setattr(finetune_prepare_module, "recompute_transformed_case", fake_transform)
+
+    dataset_output_dir = tmp_path / "outputs" / "Dataset501_ExtractedECGV2"
+    work_dir = tmp_path / "outputs" / "prep"
+    extract_preset_path = tmp_path / "extract.toml"
+    extract_preset_path.write_text("[extract_ecg]\n", encoding="utf-8")
+    preset_path = tmp_path / "preset.toml"
+    preset_path.write_text(
+        "\n".join(
+            [
+                'name = "finetune-v2-test"',
+                "",
+                "[prepare_ecg_digitiser_finetune_v2]",
+                f'source_image_dir = "{source_image_dir.as_posix()}"',
+                f'source_points_dir = "{source_points_dir.as_posix()}"',
+                f'extract_preset_path = "{extract_preset_path.as_posix()}"',
+                f'dataset_output_dir = "{dataset_output_dir.as_posix()}"',
+                f'work_dir = "{work_dir.as_posix()}"',
+                'dataset_name = "Dataset501_ExtractedECGV2"',
+                "dataset_id = 501",
+                "split_seed = 42",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    run_pipeline("prepare_ecg_digitiser_finetune_v2", preset_path)
+
+    dataset_json = json.loads((dataset_output_dir / "dataset.json").read_text(encoding="utf-8"))
+    assert dataset_json["numTraining"] == 9
+    assert len(list((dataset_output_dir / "imagesTr").glob("*.png"))) == 9
+    assert len(list((dataset_output_dir / "labelsTr").glob("*.png"))) == 9
+    assert len(list((dataset_output_dir / "imagesTs").glob("*.png"))) == 1
+    assert len(list((dataset_output_dir / "labelsTs").glob("*.png"))) == 1
+
+    manifest_df = pd.read_csv(work_dir / "case_manifest.csv")
+    assert len(manifest_df) == 11
+    assert int((manifest_df["status"] == "prepared").sum()) == 10
+    assert "expected_12_unique_leads" in set(manifest_df["reason"].fillna(""))
+
+    splits = json.loads((work_dir / "splits_final.json").read_text(encoding="utf-8"))
+    assert len(splits) == 1
+    assert len(splits[0]["train"]) == 8
+    assert len(splits[0]["val"]) == 1
 
 
 def test_build_rows_normalizes_cv_risk_field(tmp_path: Path) -> None:

@@ -15,7 +15,13 @@ def test_all_batch_scripts_start_with_shebang() -> None:
 
 
 def test_slurm_batch_scripts_have_sbatch_directives() -> None:
-    for script_name in ("prepare_ecg_digitiser_data.sh", "train_ecg_digitiser.sh", "infer_ecg_digitiser_batch.sh", "create_extracted_ecg_v2.sh"):
+    for script_name in (
+        "prepare_ecg_digitiser_data.sh",
+        "train_ecg_digitiser.sh",
+        "infer_ecg_digitiser_batch.sh",
+        "create_extracted_ecg_v2.sh",
+        "finetune_ecg_digitiser_v2.sh",
+    ):
         script_path = BATCH_DIR / script_name
         lines = script_path.read_text(encoding="utf-8").splitlines()
         assert lines[0] == "#!/usr/bin/env bash"
@@ -59,6 +65,15 @@ def test_create_extracted_ecg_v2_batch_script_runs_notebook_runner() -> None:
     assert "src/check_extract_ecg_v2_env.py" in script_text
     assert "src/run_extract_ecg_v2_notebook.py" in script_text
     assert 'EXTRACT_ECG_V2_MAX_WORKERS="${EXTRACT_ECG_V2_MAX_WORKERS:-${SLURM_CPUS_PER_TASK:-16}}"' in script_text
+
+
+def test_finetune_ecg_digitiser_v2_batch_script_runs_preflight_and_runner() -> None:
+    script_path = BATCH_DIR / "finetune_ecg_digitiser_v2.sh"
+    script_text = script_path.read_text(encoding="utf-8")
+
+    assert "#SBATCH --gpus-per-node=1" in script_text
+    assert "src/check_ecg_digitiser_finetune_v2_env.py" in script_text
+    assert "src/run_finetune_ecg_digitiser_v2.py" in script_text
 
 
 def test_gitmodules_tracks_ecg_digitiser_submodule() -> None:

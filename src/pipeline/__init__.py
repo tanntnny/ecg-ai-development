@@ -13,6 +13,7 @@ from .config import load_preset, merge_stage_config, to_namespace
 PIPELINE_MODULES = {
     "download_ecg_digitiser_data": "src.pipeline.download_ecg_digitiser_data",
     "prepare_ecg_digitiser_data": "src.pipeline.prepare_ecg_digitiser_data",
+    "prepare_ecg_digitiser_finetune_v2": "src.pipeline.prepare_ecg_digitiser_finetune_v2",
     "extract_ecg": "src.pipeline.extract_ecg",
     "build_ecg_data_csv": "src.pipeline.build_ecg_data_csv",
     "preprocess_ecg": "src.pipeline.preprocess_ecg",

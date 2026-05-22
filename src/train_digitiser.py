@@ -172,8 +172,12 @@ def build_nnunet_commands(cfg: dict[str, Any]) -> list[list[str]]:
     verify_dataset_integrity = bool(cfg.get("verify_dataset_integrity", True))
     clean = bool(cfg.get("clean", False))
     continue_training = bool(cfg.get("continue_training", False))
+    pretrained_weights = str(cfg.get("pretrained_weights", "")).strip()
     device = str(cfg.get("device", "")).strip()
     folds = [str(fold) for fold in cfg.get("folds", [0])]
+
+    if continue_training and pretrained_weights:
+        raise ValueError("continue_training and pretrained_weights cannot both be enabled.")
 
     plan_cmd = ["nnUNetv2_plan_and_preprocess", "-d", dataset_id]
     if clean:
@@ -198,6 +202,8 @@ def build_nnunet_commands(cfg: dict[str, Any]) -> list[list[str]]:
             train_cmd.extend(["-device", device])
         if continue_training:
             train_cmd.append("--c")
+        if pretrained_weights:
+            train_cmd.extend(["-pretrained_weights", pretrained_weights])
         commands.append(train_cmd)
 
     if bool(cfg.get("run_find_best_configuration", True)):
@@ -212,6 +218,22 @@ def build_nnunet_commands(cfg: dict[str, Any]) -> list[list[str]]:
         commands.append(best_cmd)
 
     return commands
+
+
+def resolve_pretrained_weights_path(cfg: dict[str, Any], project_root: Path) -> Path | None:
+    return normalize_path(cfg.get("pretrained_weights"), project_root)
+
+
+def resolve_splits_file_path(cfg: dict[str, Any], project_root: Path) -> Path | None:
+    return normalize_path(cfg.get("splits_file"), project_root)
+
+
+def install_splits_file(*, splits_file: Path, nnunet_preprocessed_dir: Path, dataset_name: str) -> Path:
+    dataset_preprocessed_dir = nnunet_preprocessed_dir / dataset_name
+    dataset_preprocessed_dir.mkdir(parents=True, exist_ok=True)
+    target_path = dataset_preprocessed_dir / "splits_final.json"
+    shutil.copy2(splits_file, target_path)
+    return target_path
 
 
 def build_progress_stage_names(commands: list[list[str]]) -> list[str]:
@@ -266,9 +288,15 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
     nnunet_raw_dir = normalize_path(cfg.get("nnunet_raw_dir"), project_root) or dataset_output_dir.parent
     nnunet_preprocessed_dir = normalize_path(cfg.get("nnunet_preprocessed_dir"), project_root) or (work_dir / "nnUNet_preprocessed")
     model_dir = normalize_path(cfg.get("model_dir"), project_root) or (work_dir / "model")
+    pretrained_weights_path = resolve_pretrained_weights_path(cfg, project_root)
+    splits_file_path = resolve_splits_file_path(cfg, project_root)
     nnunet_results_dir = model_dir / "nnUNet_results"
     nnunet_preprocessed_dir.mkdir(parents=True, exist_ok=True)
     nnunet_results_dir.mkdir(parents=True, exist_ok=True)
+    if pretrained_weights_path is not None and not pretrained_weights_path.is_file():
+        raise FileNotFoundError(f"Pretrained weights not found: {pretrained_weights_path}")
+    if splits_file_path is not None and not splits_file_path.is_file():
+        raise FileNotFoundError(f"Custom splits file not found: {splits_file_path}")
 
     env = os.environ.copy()
     env["nnUNet_raw"] = str(nnunet_raw_dir)
@@ -316,6 +344,8 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
         ("nnUNet Raw", nnunet_raw_dir),
         ("nnUNet Preprocessed", nnunet_preprocessed_dir),
         ("Model Dir", model_dir),
+        ("Pretrained Weights", pretrained_weights_path or ""),
+        ("Splits File", splits_file_path or ""),
         ("Commands", len(commands)),
     ]:
         table.add_row(field, str(value))
@@ -332,6 +362,8 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
             "nnUNet_raw": env["nnUNet_raw"],
             "nnUNet_preprocessed": env["nnUNet_preprocessed"],
             "nnUNet_results": env["nnUNet_results"],
+            "pretrained_weights": str(pretrained_weights_path) if pretrained_weights_path is not None else "",
+            "splits_file": str(splits_file_path) if splits_file_path is not None else "",
         },
     )
 
@@ -376,6 +408,18 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
                 "stderr_tail": (completed.stderr or "")[-4000:],
             }
         )
+        if command and command[0] == "nnUNetv2_plan_and_preprocess" and splits_file_path is not None:
+            installed_splits_path = install_splits_file(
+                splits_file=splits_file_path,
+                nnunet_preprocessed_dir=nnunet_preprocessed_dir,
+                dataset_name=dataset_name,
+            )
+            tracker.update_stage(
+                stage_name,
+                result={"installed_splits_file": str(installed_splits_path)},
+                message=f"Installed custom splits file: {installed_splits_path}",
+                style="green",
+            )
 
     summary = {
         "preset_path": str(preset_path),
@@ -386,6 +430,8 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
         "nnunet_preprocessed_dir": str(nnunet_preprocessed_dir),
         "model_dir": str(model_dir),
         "nnunet_results_dir": str(nnunet_results_dir),
+        "pretrained_weights": str(pretrained_weights_path) if pretrained_weights_path is not None else None,
+        "splits_file": str(splits_file_path) if splits_file_path is not None else None,
         "duration_sec": round(time.time() - started_at, 4),
         "commands": command_results,
     }

@@ -108,6 +108,15 @@ sbatch scripts/batch/train_ecg_digitiser.sh
 
 The train batch wrapper now runs the same preflight helper automatically and exits before `src/train_digitiser.py` if the dataset metadata is missing or if the `nnUNetv2_*` CLIs are unavailable in the active environment.
 
+Prepare and fine-tune the digitiser on `data/extracted-ecg-v2/raw` with the notebook-equivalent transform path:
+
+```bash
+PYTHON_BIN=python bash scripts/check_ecg_digitiser_finetune_v2_env.sh
+sbatch scripts/batch/finetune_ecg_digitiser_v2.sh
+```
+
+That workflow recomputes the transformed grayscale training image from each raw image plus raw points CSV, writes a dedicated nnUNet dataset under `outputs/ecg-digitiser-finetune-v2/Dataset501_ExtractedECGV2`, generates a deterministic `80/10/10` split with seed `42`, and fine-tunes from the default tiny checkpoint in `outputs/ecg-digitiser-train-tiny/.../checkpoint_best.pth`.
+
 Submit the full Lanta prepare → train chain with an `afterok` dependency:
 
 ```bash
@@ -152,6 +161,7 @@ python tools/dev.py logs latest
 - The prepare batch wrapper also exposes `ECG_DIGITISER_NNUNET_WORKERS` and defaults it to `8` so `create_nnunet_dataset` can parallelize transfer, image conversion, and mask generation.
 - The prepare batch wrapper defaults `ECG_DIGITISER_RESUME=1`, which reuses previously completed prepare stages when `progress.json` and the expected stage outputs still match.
 - `conf/presets/ecg-digitiser-train.toml` now defaults to `device = "cuda"` for the GPU batch job.
+- `conf/presets/ecg-digitiser-finetune-v2.toml` initializes nnUNet from the completed tiny checkpoint and installs the generated `splits_final.json` into `nnUNet_preprocessed/<dataset_name>/` before training starts.
 - Pretrained upstream `ECG-Digitiser` weights are not part of this flow. Git LFS retrieval is intentionally unsupported here; the supported path is to train new nnU-Net weights from the generated dataset.
 
 ## Main Artifacts
@@ -162,5 +172,11 @@ python tools/dev.py logs latest
 - `outputs/ecg-digitiser-prepare/run_summary.json`: preparation summary
 - `outputs/ecg-digitiser-train/progress.json`: incremental nnUNet training progress and current stage
 - `outputs/ecg-digitiser-train/run_summary.json`: nnUNet training summary
+- `outputs/ecg-digitiser-finetune-v2/progress.json`: extracted-v2 fine-tune dataset preparation progress
+- `outputs/ecg-digitiser-finetune-v2/run_summary.json`: extracted-v2 fine-tune dataset preparation summary
+- `outputs/ecg-digitiser-finetune-v2/case_manifest.csv`: per-case validity, split, and skip reason manifest
+- `outputs/ecg-digitiser-finetune-v2/splits_final.json`: deterministic nnUNet train/val split used for fine-tuning
+- `outputs/ecg-digitiser-finetune-v2-train/progress.json`: extracted-v2 fine-tune nnUNet training progress
+- `outputs/ecg-digitiser-finetune-v2-train/run_summary.json`: extracted-v2 fine-tune nnUNet training summary
 - `outputs/ecg-digitiser-nnunet/progress.json`: incremental inference progress and current stage
 - `outputs/ecg-digitiser-nnunet/run_summary.json`: inference summary

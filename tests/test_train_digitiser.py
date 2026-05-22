@@ -13,6 +13,7 @@ import src.train_digitiser as train_module
 from src.train_digitiser import (
     build_nnunet_commands,
     build_progress_stage_names,
+    install_splits_file,
     resolve_installed_nnunet_trainer,
     resolve_train_config,
 )
@@ -48,6 +49,32 @@ def test_build_nnunet_commands_includes_plan_train_and_best_config() -> None:
     assert commands[1][:4] == ["nnUNetv2_train", "500", "2d", "0"]
     assert commands[2][:4] == ["nnUNetv2_train", "500", "2d", "1"]
     assert commands[3][-1] == "--disable_ensembling"
+
+
+def test_build_nnunet_commands_supports_pretrained_weights_and_rejects_conflicting_resume() -> None:
+    commands = build_nnunet_commands(
+        {
+            "dataset_id": 501,
+            "configuration": "2d",
+            "folds": [0],
+            "pretrained_weights": "/tmp/checkpoint_best.pth",
+            "run_find_best_configuration": False,
+        }
+    )
+
+    assert commands[1][-2:] == ["-pretrained_weights", "/tmp/checkpoint_best.pth"]
+
+    with pytest.raises(ValueError, match="continue_training and pretrained_weights"):
+        build_nnunet_commands(
+            {
+                "dataset_id": 501,
+                "configuration": "2d",
+                "folds": [0],
+                "continue_training": True,
+                "pretrained_weights": "/tmp/checkpoint_best.pth",
+                "run_find_best_configuration": False,
+            }
+        )
 
 
 def test_resolve_model_dir_prefers_training_summary(tmp_path: Path) -> None:
@@ -126,6 +153,52 @@ def test_train_run_writes_progress_summary(tmp_path: Path, monkeypatch) -> None:
         "write_summary",
     ]
     assert len(summary["commands"]) == 3
+
+
+def test_install_splits_file_copies_custom_fold_definition(tmp_path: Path) -> None:
+    source_path = tmp_path / "splits.json"
+    source_path.write_text('[{"train":["a"],"val":["b"]}]\n', encoding="utf-8")
+
+    installed = install_splits_file(
+        splits_file=source_path,
+        nnunet_preprocessed_dir=tmp_path / "preprocessed",
+        dataset_name="Dataset501_ExtractedECGV2",
+    )
+
+    assert installed.read_text(encoding="utf-8") == source_path.read_text(encoding="utf-8")
+
+
+def test_train_run_installs_splits_file_after_plan(tmp_path: Path, monkeypatch) -> None:
+    dataset_output_dir = tmp_path / "Dataset501_ExtractedECGV2"
+    dataset_output_dir.mkdir(parents=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+    work_dir = tmp_path / "train"
+    splits_file = tmp_path / "splits_final.json"
+    splits_file.write_text('[{"train":["case_a"],"val":["case_b"]}]\n', encoding="utf-8")
+
+    monkeypatch.setattr(train_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    def fake_run_command(command, env=None, **kwargs):
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(train_module, "run_command", fake_run_command)
+
+    cfg = {
+        "dataset_id": 501,
+        "dataset_name": "Dataset501_ExtractedECGV2",
+        "dataset_output_dir": str(dataset_output_dir),
+        "work_dir": str(work_dir),
+        "folds": [0],
+        "run_find_best_configuration": False,
+        "disable_ensembling": True,
+        "splits_file": str(splits_file),
+    }
+
+    train_module.run(cfg, preset_path=tmp_path / "preset.toml")
+
+    installed_path = work_dir / "nnUNet_preprocessed" / "Dataset501_ExtractedECGV2" / "splits_final.json"
+    assert installed_path.is_file()
+    assert installed_path.read_text(encoding="utf-8") == splits_file.read_text(encoding="utf-8")
 
 
 def test_train_run_reports_actionable_missing_nnunet_clis(tmp_path: Path, monkeypatch) -> None:

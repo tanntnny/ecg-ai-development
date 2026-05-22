@@ -103,3 +103,37 @@ def test_check_train_env_reports_missing_nnunet_trainer(tmp_path: Path, monkeypa
         check_module.run(cfg, preset_path=tmp_path / "preset.toml")
 
     assert str(nnunet_dir) in str(excinfo.value)
+
+
+def test_check_train_env_reports_missing_pretrained_weights(tmp_path: Path) -> None:
+    dataset_output_dir = tmp_path / "Dataset500_Signals"
+    dataset_output_dir.mkdir(parents=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "external" / "ECG-Digitiser" / "nnUNet").mkdir(parents=True)
+
+    with pytest.raises(FileNotFoundError, match="Pretrained weights not found"):
+        check_module.run(
+            {
+                "dataset_output_dir": str(dataset_output_dir),
+                "repo_dir": str(tmp_path / "external" / "ECG-Digitiser"),
+                "pretrained_weights": str(tmp_path / "missing.pth"),
+            },
+            preset_path=tmp_path / "preset.toml",
+        )
+
+
+def test_check_train_env_reports_missing_custom_splits_file(tmp_path: Path) -> None:
+    dataset_output_dir = tmp_path / "Dataset500_Signals"
+    dataset_output_dir.mkdir(parents=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "external" / "ECG-Digitiser" / "nnUNet").mkdir(parents=True)
+
+    with pytest.raises(FileNotFoundError, match="Custom splits file not found"):
+        check_module.run(
+            {
+                "dataset_output_dir": str(dataset_output_dir),
+                "repo_dir": str(tmp_path / "external" / "ECG-Digitiser"),
+                "splits_file": str(tmp_path / "missing.json"),
+            },
+            preset_path=tmp_path / "preset.toml",
+        )
