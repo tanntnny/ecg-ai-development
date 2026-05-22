@@ -25,7 +25,7 @@ import torch
 from rich.console import Console
 from rich.table import Table
 from torchvision.io import write_png
-from torchvision.transforms.functional import rotate
+from torchvision.transforms.functional import rgb_to_grayscale, rotate
 import wfdb
 
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
@@ -33,7 +33,7 @@ rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 from src.evals.ecg_digitiser import (
     SUPPORTED_EXTENSIONS,
     assert_preflight_ready,
-    compute_preflight_table,
+    compute_preflight_table as compute_base_preflight_table,
     natural_sort_key,
     resolve_model_dir,
     sort_paths,
@@ -84,6 +84,78 @@ def grayscale_to_tensor(image: Image.Image) -> torch.Tensor:
     gray = image.convert("L")
     array = np.asarray(gray, dtype=np.uint8)
     return torch.from_numpy(array).unsqueeze(0).contiguous()
+
+
+def infer_channel_count(image: Image.Image) -> int:
+    return len(image.getbands())
+
+
+def summarize_input_channels(image_dir: Path, *, max_samples: int = 16) -> dict[int, int]:
+    counts: dict[int, int] = {}
+    files = sort_paths(
+        [path for path in image_dir.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS],
+        sort_by="name",
+    )
+    for image_path in files[:max_samples]:
+        with Image.open(image_path) as image:
+            channel_count = infer_channel_count(image)
+        counts[channel_count] = counts.get(channel_count, 0) + 1
+    return counts
+
+
+def load_expected_model_channels(model_dir: Path, dataset_name: str) -> int | None:
+    dataset_json_path = model_dir.parent / "nnUNet_preprocessed" / dataset_name / "dataset.json"
+    if not dataset_json_path.is_file():
+        return None
+    payload = json.loads(dataset_json_path.read_text())
+    channel_names = payload.get("channel_names")
+    if isinstance(channel_names, dict):
+        return len(channel_names)
+    return None
+
+
+def compute_batch_preflight_table(
+    *,
+    input_image_dir: Path,
+    repo_dir: Path,
+    model_dir: Path,
+    model_results_dir: Path,
+    digitize_entrypoint: Path,
+    dataset_name: str,
+) -> pd.DataFrame:
+    preflight_df = compute_base_preflight_table(
+        input_image_dir=input_image_dir,
+        repo_dir=repo_dir,
+        model_dir=model_dir,
+        model_results_dir=model_results_dir,
+        digitize_entrypoint=digitize_entrypoint,
+    )
+    expected_model_channels = load_expected_model_channels(model_dir, dataset_name)
+    input_channel_counts = summarize_input_channels(input_image_dir)
+    staged_channel_count = 1
+    extra_rows = pd.DataFrame(
+        [
+            {
+                "check": "model_expected_input_channels",
+                "ok": expected_model_channels is not None,
+                "value": expected_model_channels if expected_model_channels is not None else "unknown",
+                "detail": f"Derived from {model_dir.parent / 'nnUNet_preprocessed' / dataset_name / 'dataset.json'}",
+            },
+            {
+                "check": "input_sample_channels_before_staging",
+                "ok": bool(input_channel_counts),
+                "value": ", ".join(f"{channels}ch:{count}" for channels, count in sorted(input_channel_counts.items())) or "none",
+                "detail": "Sampled up to 16 source images before staging.",
+            },
+            {
+                "check": "staged_channels_match_model",
+                "ok": expected_model_channels is not None and expected_model_channels == staged_channel_count,
+                "value": staged_channel_count,
+                "detail": "Batch staging rotates source images, then writes single-channel grayscale PNGs for nnUNet.",
+            },
+        ]
+    )
+    return pd.concat([preflight_df, extra_rows], ignore_index=True)
 
 
 def load_digitize_helper_module(repo_dir: Path) -> ModuleType:
@@ -217,7 +289,8 @@ def stage_selected_inputs(
             if np.isnan(rotation_angle):
                 rotation_angle = 0.0
             rotated_image = rotate(image_tensor, rotation_angle)
-            write_png(rotated_image, str(staged_path))
+            staged_image = rgb_to_grayscale(rotated_image)
+            write_png(staged_image, str(staged_path))
             record["rotation_angle_deg"] = rotation_angle
             record["status"] = "staged"
         except Exception as exc:
@@ -612,12 +685,13 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     digitize_entrypoint = repo_dir / "src" / "run" / "digitize.py"
     tracker.start_stage("preflight", detail={"digitize_entrypoint": digitize_entrypoint})
     try:
-        preflight_df = compute_preflight_table(
+        preflight_df = compute_batch_preflight_table(
             input_image_dir=input_image_dir,
             repo_dir=repo_dir,
             model_dir=model_dir,
             model_results_dir=model_results_dir,
             digitize_entrypoint=digitize_entrypoint,
+            dataset_name=dataset_name,
         )
         console.print("[bold]Preflight[/bold]")
         console.print(preflight_df.to_string(index=False))
