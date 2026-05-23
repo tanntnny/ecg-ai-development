@@ -198,6 +198,8 @@ def run(cfg: Any) -> None:
     dataset_output_dir.mkdir(parents=True, exist_ok=True)
     fallback_prefix_match = bool(_resolve_cfg_value(pipeline_cfg, "fallback_prefix_match", True))
     split_seed = int(_resolve_cfg_value(pipeline_cfg, "split_seed", 42))
+    max_cases_raw = _resolve_cfg_value(pipeline_cfg, "max_cases", None)
+    max_cases = None if max_cases_raw in (None, "", -1, "-1") else int(max_cases_raw)
     dataset_name = str(_resolve_cfg_value(pipeline_cfg, "dataset_name", DEFAULT_DATASET_NAME))
     dataset_id = int(_resolve_cfg_value(pipeline_cfg, "dataset_id", DEFAULT_DATASET_ID))
     if dataset_output_dir.name != dataset_name:
@@ -212,6 +214,10 @@ def run(cfg: Any) -> None:
     )
     transform_config = load_transform_config(extract_preset_path)
     image_files = _list_image_files(image_dir)
+    if max_cases is not None:
+        if max_cases <= 0:
+            raise RuntimeError(f"max_cases must be positive when provided, got {max_cases}.")
+        image_files = image_files[:max_cases]
 
     _table(
         console,
@@ -224,6 +230,7 @@ def run(cfg: Any) -> None:
             ("Dataset ID", dataset_id),
             ("Split Seed", split_seed),
             ("Image Count", source_summary["image_count"]),
+            ("Selected Cases", len(image_files)),
             ("Pairable Count", source_summary["pairable_count"]),
         ],
     )
