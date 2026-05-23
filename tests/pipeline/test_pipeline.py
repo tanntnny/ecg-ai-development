@@ -83,6 +83,18 @@ def test_merge_stage_config_merges_shared_values(tmp_path: Path) -> None:
     assert merged["preset_name"] == "demo"
 
 
+def test_load_preset_reports_path_and_preview_for_invalid_toml(tmp_path: Path) -> None:
+    preset_path = tmp_path / "broken.toml"
+    preset_path.write_text("name = [broken\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Failed to parse preset") as exc_info:
+        load_preset(preset_path)
+
+    message = str(exc_info.value)
+    assert str(preset_path) in message
+    assert "First line: 'name = [broken'" in message
+
+
 def test_digitiser_tiny_presets_define_full_record_single_image_training_run() -> None:
     prepare_preset = load_preset("conf/presets/ecg-digitiser-prepare-tiny.toml")
     prepare_preset["_path"] = "conf/presets/ecg-digitiser-prepare-tiny.toml"

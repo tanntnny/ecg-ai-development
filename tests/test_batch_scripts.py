@@ -72,6 +72,9 @@ def test_finetune_ecg_digitiser_v2_batch_script_runs_preflight_and_runner() -> N
     script_text = script_path.read_text(encoding="utf-8")
 
     assert "#SBATCH --gpus-per-node=1" in script_text
+    assert 'FINETUNE_PRESET_PATH:=conf/presets/ecg-digitiser-finetune-v2.toml' in script_text
+    assert 'Ignoring inherited PRESET_PATH in favor of FINETUNE_PRESET_PATH' in script_text
+    assert 'Using preset: $PRESET_PATH' in script_text
     assert "src/check_ecg_digitiser_finetune_v2_env.py" in script_text
     assert "src/run_finetune_ecg_digitiser_v2.py" in script_text
 

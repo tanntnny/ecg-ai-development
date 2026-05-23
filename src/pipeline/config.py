@@ -20,8 +20,15 @@ def load_preset(path: str | Path) -> dict[str, Any]:
     if not preset_path.is_file():
         raise FileNotFoundError(f"Preset file not found: {preset_path}")
 
-    with preset_path.open("rb") as file:
-        raw = tomllib.load(file)
+    raw_bytes = preset_path.read_bytes()
+    try:
+        raw = tomllib.loads(raw_bytes.decode("utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        preview = raw_bytes.decode("utf-8", errors="replace").splitlines()[:1]
+        first_line = preview[0] if preview else ""
+        raise PipelineConfigError(
+            f"Failed to parse preset {preset_path}: {exc}. First line: {first_line!r}"
+        ) from exc
 
     if not isinstance(raw, dict):
         raise PipelineConfigError(f"Preset must decode to a table: {preset_path}")
