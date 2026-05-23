@@ -1,0 +1,59 @@
+id: ecg-digitiser-nnunet
+description: Evaluate external ECG-Digitiser nnUNet inference.
+engine: external_ecg_digitiser
+data:
+  name: ecg_digitiser
+model:
+  name: ecg_digitiser
+download:
+  enabled: false
+prepare:
+  enabled: false
+train:
+  enabled: false
+  trainer:
+    max_epochs: 1
+    accelerator: auto
+    devices: auto
+    precision: 32-true
+    strategy:
+      name: auto
+eval:
+  enabled: true
+  name: ecg_digitiser
+  checkpoint: best
+  metrics: []
+  params:
+    repo_dir: external/ECG-Digitiser
+    input_image_dir: data/extracted-ecg-v2/raw/images
+    work_dir: outputs/ecg-digitiser-nnunet
+    run_input_dir: ''
+    run_output_dir: ''
+    model_dir: ''
+    train_work_dir: outputs/ecg-digitiser-train
+    max_iters: -1
+    image_prefixes: []
+    sort_by: name
+    allow_failures: true
+    verbose: true
+    show_image: false
+    overwrite_run_input: true
+    overwrite_run_output: false
+inference:
+  enabled: false
+  checkpoint: best
+slurm:
+  enabled: true
+  account: null
+  partition: gpu
+  qos: null
+  time: 04:00:00
+  nodes: 1
+  ntasks_per_node: 1
+  gpus_per_node: 1
+  cpus_per_task: 8
+  mem: 32G
+  constraint: null
+  output: logs/%x-%j.out
+  error: logs/%x-%j.err
+  use_srun: true

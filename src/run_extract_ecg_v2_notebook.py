@@ -144,7 +144,7 @@ def build_runtime(cfg: dict[str, Any], *, project_root: Path, preset_path: Path)
     target_binary_dir = normalize_path(cfg.get("target_binary_dir"), project_root)
     work_dir = normalize_path(cfg.get("work_dir"), project_root) or (project_root / "outputs" / "extract-ecg-v2-notebook")
     output_notebook_path = normalize_path(cfg.get("output_notebook_path"), project_root) or (work_dir / "07-experiment-extract-ecg-ai-v2.executed.ipynb")
-    notebook_preset_path = normalize_path(cfg.get("preset_path"), project_root) or (project_root / "conf" / "presets" / "ecg-extracted-alpha-v1.toml")
+    notebook_preset_path = normalize_path(cfg.get("preset_path"), project_root) or (project_root / "conf" / "presets" / "ecg-extracted-alpha-v1.yaml")
     if source_image_dir is None or source_points_dir is None or target_raw_dir is None or target_binary_dir is None:
         raise RuntimeError("source_image_dir, source_points_dir, target_raw_dir, and target_binary_dir are required.")
 

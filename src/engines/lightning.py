@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from data import resolve_data_module
+from models import resolve_model_module
+from utils.configs import PresetConfig
+from utils.paths import ensure_run_dirs
+from utils.rich import console
+from utils.seed import seed_everything
+
+
+def train(cfg: PresetConfig) -> None:
+    ensure_run_dirs(cfg)
+    _prepare_runtime_environment(cfg)
+    seed_everything(cfg.runtime.seed)
+
+    import lightning as L
+    from lightning.pytorch.callbacks import ModelCheckpoint
+    from lightning.pytorch.loggers import CSVLogger
+
+    datamodule = _build_datamodule(cfg)
+    model = _build_model(cfg)
+    checkpoint_callback = ModelCheckpoint(
+        dirpath=Path(cfg.runtime.output_dir) / "checkpoints",
+        filename="best",
+        monitor="val_loss",
+        mode="min",
+        save_top_k=1,
+        save_last=True,
+    )
+    logger = CSVLogger(save_dir=Path(cfg.runtime.output_dir) / "logs", name="csv")
+    trainer = _build_trainer(
+        cfg,
+        L,
+        callbacks=[checkpoint_callback],
+        logger=logger,
+        enable_checkpointing=cfg.train.trainer.enable_checkpointing,
+    )
+    trainer.fit(model, datamodule=datamodule)
+    _write_metrics(Path(cfg.runtime.output_dir) / "metrics" / "train_metrics.yaml", trainer.callback_metrics)
+    console.print(f"[green]Training complete.[/green] Outputs: {cfg.runtime.output_dir}")
+
+
+def evaluate(cfg: PresetConfig) -> None:
+    ensure_run_dirs(cfg)
+    _prepare_runtime_environment(cfg)
+    seed_everything(cfg.runtime.seed)
+
+    import lightning as L
+
+    datamodule = _build_datamodule(cfg)
+    model = _build_model(cfg)
+    checkpoint = _resolve_checkpoint(cfg, cfg.eval.checkpoint)
+    _load_checkpoint_state(model, checkpoint)
+    trainer = _build_trainer(cfg, L, callbacks=[], logger=False, enable_checkpointing=False)
+    metrics = trainer.test(model=model, datamodule=datamodule)
+    metrics_path = Path(cfg.runtime.output_dir) / "metrics" / "eval_metrics.yaml"
+    metrics_path.write_text(yaml.safe_dump(metrics, sort_keys=False), encoding="utf-8")
+    console.print(f"[green]Evaluation complete.[/green] Metrics: {metrics_path}")
+
+
+def inference(cfg: PresetConfig) -> None:
+    ensure_run_dirs(cfg)
+    _prepare_runtime_environment(cfg)
+    seed_everything(cfg.runtime.seed)
+
+    import lightning as L
+
+    datamodule = _build_datamodule(cfg)
+    model = _build_model(cfg)
+    checkpoint = _resolve_checkpoint(cfg, cfg.inference.checkpoint)
+    _load_checkpoint_state(model, checkpoint)
+    trainer = _build_trainer(cfg, L, callbacks=[], logger=False, enable_checkpointing=False)
+    predictions = trainer.predict(model=model, datamodule=datamodule)
+    prediction_path = Path(cfg.runtime.output_dir) / "predictions" / "predictions.jsonl"
+    _write_predictions(prediction_path, predictions)
+    console.print(f"[green]Inference complete.[/green] Predictions: {prediction_path}")
+
+
+def _build_datamodule(cfg: PresetConfig):
+    module = resolve_data_module(cfg.data.name)
+    if not hasattr(module, "build_datamodule"):
+        raise AttributeError(f"Data module data.{cfg.data.name} must define build_datamodule(cfg).")
+    return module.build_datamodule(cfg)
+
+
+def _prepare_runtime_environment(cfg: PresetConfig) -> None:
+    matplotlib_cache = Path(cfg.runtime.output_dir) / "logs" / "matplotlib"
+    matplotlib_cache.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("MPLCONFIGDIR", str(matplotlib_cache))
+
+
+def _build_model(cfg: PresetConfig):
+    module = resolve_model_module(cfg.model.name)
+    if not hasattr(module, "build_model"):
+        raise AttributeError(f"Model module models.{cfg.model.name} must define build_model(cfg).")
+    return module.build_model(cfg)
+
+
+def _build_trainer(
+    cfg: PresetConfig,
+    lightning_module: Any,
+    callbacks: list[Any],
+    logger: Any,
+    enable_checkpointing: bool,
+):
+    trainer_cfg = cfg.train.trainer
+    return lightning_module.Trainer(
+        max_epochs=trainer_cfg.max_epochs,
+        accelerator=trainer_cfg.accelerator,
+        devices=trainer_cfg.devices,
+        precision=trainer_cfg.precision,
+        strategy=_build_strategy(trainer_cfg.strategy),
+        deterministic=cfg.runtime.deterministic,
+        callbacks=callbacks,
+        logger=logger,
+        log_every_n_steps=trainer_cfg.log_every_n_steps,
+        enable_checkpointing=enable_checkpointing,
+        fast_dev_run=trainer_cfg.fast_dev_run,
+        default_root_dir=cfg.runtime.output_dir,
+    )
+
+
+def _build_strategy(strategy_cfg):
+    name = strategy_cfg.name
+    if name in (None, "", "auto"):
+        return "auto"
+    if name == "deepspeed":
+        from lightning.pytorch.strategies import DeepSpeedStrategy
+
+        return DeepSpeedStrategy(
+            stage=strategy_cfg.stage,
+            offload_optimizer=strategy_cfg.offload_optimizer,
+            offload_parameters=strategy_cfg.offload_parameters,
+            cpu_checkpointing=strategy_cfg.cpu_checkpointing,
+        )
+    return name
+
+
+def _resolve_checkpoint(cfg: PresetConfig, checkpoint: str) -> Path:
+    checkpoint_dir = Path(cfg.runtime.output_dir) / "checkpoints"
+    if checkpoint == "best":
+        candidates = [
+            checkpoint_dir / "best.ckpt",
+            checkpoint_dir / "last.ckpt",
+            *sorted(checkpoint_dir.glob("*.ckpt"), key=lambda path: path.stat().st_mtime, reverse=True),
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        raise FileNotFoundError(
+            f"No checkpoint found in {checkpoint_dir}. Run `python src/main.py train --preset ...` first."
+        )
+
+    path = Path(checkpoint)
+    if not path.is_absolute():
+        path = Path(cfg.runtime.project_root) / path
+    if not path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {path}")
+    return path
+
+
+def _load_checkpoint_state(model, checkpoint: Path) -> None:
+    import torch
+
+    state = torch.load(checkpoint, map_location="cpu")
+    state_dict = state.get("state_dict", state)
+    model.load_state_dict(state_dict)
+
+
+def _write_metrics(path: Path, metrics: dict[str, Any]) -> None:
+    serializable = {
+        key: _to_python(value)
+        for key, value in metrics.items()
+        if key.startswith(("train_", "val_", "test_"))
+    }
+    path.write_text(yaml.safe_dump(serializable, sort_keys=False), encoding="utf-8")
+
+
+def _write_predictions(path: Path, predictions: list[Any]) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        for batch in predictions:
+            preds = batch["pred"].tolist()
+            targets = batch["target"].tolist()
+            confidences = batch["confidence"].tolist()
+            batch_idx = int(batch["batch_idx"])
+            for row_idx, (pred, target, confidence) in enumerate(
+                zip(preds, targets, confidences, strict=True)
+            ):
+                record = {
+                    "batch_idx": batch_idx,
+                    "row_idx": row_idx,
+                    "prediction": int(pred),
+                    "target": int(target),
+                    "confidence": float(confidence),
+                }
+                handle.write(json.dumps(record) + "\n")
+
+
+def _to_python(value: Any) -> Any:
+    if hasattr(value, "detach"):
+        value = value.detach().cpu()
+        if value.numel() == 1:
+            return value.item()
+        return value.tolist()
+    return value

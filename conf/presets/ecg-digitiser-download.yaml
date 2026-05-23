@@ -1,0 +1,50 @@
+id: ecg-digitiser-download
+description: Download ECG-Digitiser source data assets.
+engine: lightning
+data:
+  name: ecg_digitiser
+model:
+  name: ecg_digitiser
+download:
+  enabled: true
+  name: download_ecg_digitiser_data
+  params:
+    ptbxl_dir: data/ptb-xl
+    ptbxl_plus_dir: data/ptb-xl-plus
+    records_subdir: records500
+    work_dir: outputs/ecg-digitiser-data
+    download: true
+    overwrite: true
+prepare:
+  enabled: false
+train:
+  enabled: false
+  trainer:
+    max_epochs: 1
+    accelerator: auto
+    devices: auto
+    precision: 32-true
+    strategy:
+      name: auto
+eval:
+  enabled: false
+  checkpoint: best
+  metrics: []
+inference:
+  enabled: false
+  checkpoint: best
+slurm:
+  enabled: true
+  account: null
+  partition: null
+  qos: null
+  time: 02:00:00
+  nodes: 1
+  ntasks_per_node: 1
+  gpus_per_node: null
+  cpus_per_task: 8
+  mem: 32G
+  constraint: null
+  output: logs/%x-%j.out
+  error: logs/%x-%j.err
+  use_srun: true

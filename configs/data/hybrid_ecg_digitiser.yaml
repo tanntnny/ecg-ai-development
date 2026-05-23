@@ -1,9 +1,0 @@
-_target_: src.data.hybrid_ecg_digitiser_datamodule.HybridEcgDigitiserDataModule
-manifest_csv: ${paths.root_dir}/outputs/ecg-digitiser-hybrid-pretrain/manifest.csv
-source_type: null
-batch_size: 16
-num_workers: 4
-pin_memory: false
-max_train_samples: null
-max_val_samples: null
-max_test_samples: null

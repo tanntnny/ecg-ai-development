@@ -1,44 +1,63 @@
-# ECG Age and Sex Predictor
-This repository implements deep learning models to predict demographic features (age and sex) and cardiovascular risk from ECG data. It features implementations of HuBERT-ECG and Chronos-2 architectures.
+# ECG AI Research
 
-## Getting Started
-1. Requirements
-Ensure you have the necessary dependencies installed:
-```
+This repo follows the `external/ai-research-template` contract: one YAML preset is one full experiment contract, and all supported lifecycle work runs through `src/main.py`.
+
+## Setup
+
+```bash
 pip install -r requirements.txt
 ```
-2. Data Preparation
-The repo now supports both the original point-CSV preprocessing path and a migrated extraction pipeline for image-based ECG preparation.
 
-**Path A: Existing point-CSV preprocessing**
-Create a `data_config.csv` file containing the metadata for your dataset. The expected format is:
-| file | age | sex | name | cv_risk |
-|--|--|--|--|--|
-| path\to\1_xxxxxx.csv | 44 | F | 1_xxxxxx | 2.62 |
-| path\to\2_yyyyyy.csv | 46 | M | 2_yyyyyy | 1.32 |
+Optional editable install:
 
-Run the following command to process the raw signals into a format ready for model training:
-```
-python src/data/preprocess_ecg.py --metadata=path/to/data/ecg-old/preprocessed/data_config.csv
-```
-
-**Path B: Migrated extraction pipeline**
-Run individual extraction stages from a TOML preset:
 ```bash
-python src/pipeline.py extract_ecg --preset conf/presets/ecg-extracted-alpha-v1.toml
-python src/pipeline.py build_ecg_data_csv --preset conf/presets/ecg-extracted-alpha-v1.toml
-python src/pipeline.py preprocess_ecg --preset conf/presets/ecg-extracted-alpha-v1.toml
-```
-The standardized dataset layout is dataset-scoped, for example `data/ecg-alpha-v1/raw`, `data/ecg-alpha-v1/cleaned`, `data/ecg-alpha-v1/preprocessed`, and the legacy local tensors under `data/ecg-old/preprocessed`.
-
-## Running Experiments
-This project uses a modular execution system. You can switch between different prediction tasks (experiments) and neural network backbones (models) using command-line arguments.
-
-```
-python src/train.py experiment=[TASK] model=[MODEL_TYPE]
+pip install -e ".[dev]"
 ```
 
-| Parameter | Options | Description |
-|--|--|--|
-| experiment | "age, sex, cv_risk" | Defines the target label and loss function. |
-| model | "hubert_ecg, chronos_2" | Selects the model backbone architecture. |
+## CLI
+
+```bash
+python src/main.py download --preset conf/presets/ecg-digitiser-download.yaml
+python src/main.py prepare --preset conf/presets/ecg-digitiser-prepare-smoke.yaml
+python src/main.py train --preset conf/presets/ecg-digitiser-train-smoke.yaml
+python src/main.py eval --preset conf/presets/ecg-digitiser-nnunet.yaml
+python src/main.py inference --preset conf/presets/ecg-digitiser-infer-batch.yaml
+python src/main.py submit train --preset conf/presets/ecg-digitiser-train-smoke.yaml --dry-run
+python src/main.py log --extension out,err --name-include ecg-digitiser
+```
+
+There is no supported `pipeline` or `run` command, no TOML preset interface, and no ad hoc CLI config override interface. Edit the YAML preset when an experiment changes.
+
+## Presets
+
+Every preset in `conf/presets/*.yaml` contains:
+
+```yaml
+id:
+engine:
+data:
+model:
+download:
+prepare:
+train:
+eval:
+inference:
+```
+
+Stages that do not apply remain present with `enabled: false`. ECG-Digitiser presets use `engine: external_ecg_digitiser` for nnUNet train/eval/inference and `data.name: ecg_digitiser` for download/prepare workflows.
+
+## Outputs
+
+Run artifacts are written under:
+
+```text
+outputs/<preset-id>/
+  resolved.yaml
+  run_info.yaml
+  checkpoints/
+  metrics/
+  predictions/
+  logs/
+```
+
+Slurm logs use `logs/<job-name>-<job-id>.out` and `.err`.

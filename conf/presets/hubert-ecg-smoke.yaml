@@ -1,0 +1,51 @@
+id: hubert-ecg-smoke
+description: "Placeholder smoke preset for HubERT-ECG"
+engine: lightning
+
+data:
+  name: hubert_ecg
+
+model:
+  name: hubert_ecg
+
+download:
+  enabled: false
+
+prepare:
+  enabled: false
+
+train:
+  enabled: false
+  trainer:
+    max_epochs: 1
+    accelerator: auto
+    devices: auto
+    precision: 32-true
+    strategy:
+      name: auto
+
+eval:
+  enabled: false
+  checkpoint: best
+  metrics:
+    - accuracy
+
+inference:
+  enabled: false
+  checkpoint: best
+
+slurm:
+  enabled: true
+  account: null
+  partition: gpu
+  qos: null
+  time: "02:00:00"
+  nodes: 1
+  ntasks_per_node: 1
+  gpus_per_node: 1
+  cpus_per_task: 8
+  mem: 32G
+  constraint: null
+  output: logs/%x-%j.out
+  error: logs/%x-%j.err
+  use_srun: true

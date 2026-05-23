@@ -1,0 +1,54 @@
+id: ecg-digitiser-hybrid-finetune
+description: Prepare hybrid ECG-Digitiser refiner training artifacts.
+engine: lightning
+data:
+  name: ecg_digitiser
+model:
+  name: hybrid_ecg_digitiser
+download:
+  enabled: false
+prepare:
+  enabled: true
+  name: prepare_hybrid_ecg_digitiser_data
+  params:
+    source_type: extracted_finetune
+    repo_dir: external/ECG-Digitiser
+    source_image_dir: data/extracted-ecg-v2/raw/images
+    source_points_dir: data/extracted-ecg-v2/raw/csv
+    extract_preset_path: conf/presets/ecg-extracted-alpha-v1.yaml
+    artifact_dir: outputs/ecg-digitiser-hybrid-finetune/artifacts
+    work_dir: outputs/ecg-digitiser-hybrid-finetune
+    fallback_prefix_match: true
+    split_seed: 42
+    max_cases: -1
+train:
+  enabled: false
+  trainer:
+    max_epochs: 1
+    accelerator: auto
+    devices: auto
+    precision: 32-true
+    strategy:
+      name: auto
+eval:
+  enabled: false
+  checkpoint: best
+  metrics: []
+inference:
+  enabled: false
+  checkpoint: best
+slurm:
+  enabled: true
+  account: null
+  partition: null
+  qos: null
+  time: 04:00:00
+  nodes: 1
+  ntasks_per_node: 1
+  gpus_per_node: null
+  cpus_per_task: 16
+  mem: 32G
+  constraint: null
+  output: logs/%x-%j.out
+  error: logs/%x-%j.err
+  use_srun: true

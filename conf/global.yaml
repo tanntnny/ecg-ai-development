@@ -1,0 +1,12 @@
+runtime:
+  seed: 42
+  project_root: .
+  data_root: data
+  output_root: outputs
+  log_level: INFO
+  deterministic: true
+
+hardware:
+  accelerator: auto
+  devices: auto
+  precision: 32-true

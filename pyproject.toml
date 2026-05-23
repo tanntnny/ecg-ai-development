@@ -1,25 +1,72 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ecg-ai-research"
+version = "0.1.0"
+description = "A flat, typed ECG AI research repository based on ai-research-template."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "hydra-zen>=0.14.0",
+  "lightning>=2.2.0",
+  "numpy>=1.26.4,<2.0",
+  "PyYAML>=6.0.1",
+  "rich>=13.7",
+  "torch>=2.2.0",
+  "torchmetrics>=0.11.4",
+  "torchvision>=0.17.0",
+  "typer>=0.12.0",
+]
+
+[project.optional-dependencies]
+deepspeed = ["deepspeed>=0.14.0"]
+notebooks = ["ipykernel>=6.0", "matplotlib>=3.8"]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6.0",
+]
+
+[tool.setuptools]
+py-modules = ["main", "slurm"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["data*", "engines*", "models*", "utils*"]
+
 [tool.pytest.ini_options]
 addopts = [
   "--color=yes",
   "--durations=0",
   "--strict-markers",
-  "--doctest-modules",
 ]
 filterwarnings = [
   "ignore::DeprecationWarning",
   "ignore::UserWarning",
 ]
-log_cli = "True"
 markers = [
   "slow: slow tests",
 ]
 minversion = "6.0"
-testpaths = "tests/"
+pythonpath = ["src"]
+testpaths = ["tests"]
 
 [tool.coverage.report]
 exclude_lines = [
-    "pragma: nocover",
-    "raise NotImplementedError",
-    "raise NotImplementedError()",
-    "if __name__ == .__main__.:",
+  "pragma: nocover",
+  "raise NotImplementedError",
+  "raise NotImplementedError()",
+  "if __name__ == .__main__.:",
 ]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

@@ -1,0 +1,81 @@
+id: ecg-digitiser-prepare-smoke
+description: Prepare synthetic ECG-Digitiser nnUNet dataset artifacts.
+engine: lightning
+data:
+  name: ecg_digitiser
+model:
+  name: ecg_digitiser
+download:
+  enabled: false
+prepare:
+  enabled: true
+  name: prepare_ecg_digitiser_data
+  params:
+    source_manifest: outputs/ecg-digitiser-data/source_manifest.json
+    repo_dir: external/ECG-Digitiser
+    work_dir: outputs/ecg-digitiser-prepare-smoke
+    prepared_records_dir: outputs/ecg-digitiser-prepare-smoke/records500_prepared
+    generated_images_dir: outputs/ecg-digitiser-prepare-smoke/records500_prepared_w_images
+    dataset_output_dir: outputs/ecg-digitiser-prepare-smoke/Dataset500_Signals
+    generator_python: python
+    resample_factor: 3
+    plotted_pixels_key: dense_plotted_pixels
+    no_split: true
+    max_records: 8
+    generator:
+      args:
+      - --print_header
+      - --store_config
+      - '2'
+      - --mask_unplotted_samples
+      - --lead_name_bbox
+      - --lead_bbox
+      - --random_print_header
+      - '0.7'
+      - --calibration_pulse
+      - '0.6'
+      - -rot
+      - '5'
+      - --num_images_per_ecg
+      - '1'
+      - --random_bw
+      - '0.1'
+    dataset:
+      move: false
+      mask: true
+      mask_multilabel: true
+      rgba_to_rgb: true
+      rgb_to_gray: true
+      gray_to_rgb: false
+      rotate_image: true
+train:
+  enabled: false
+  trainer:
+    max_epochs: 1
+    accelerator: auto
+    devices: auto
+    precision: 32-true
+    strategy:
+      name: auto
+eval:
+  enabled: false
+  checkpoint: best
+  metrics: []
+inference:
+  enabled: false
+  checkpoint: best
+slurm:
+  enabled: true
+  account: null
+  partition: null
+  qos: null
+  time: 08:00:00
+  nodes: 1
+  ntasks_per_node: 1
+  gpus_per_node: null
+  cpus_per_task: 64
+  mem: 64G
+  constraint: null
+  output: logs/%x-%j.out
+  error: logs/%x-%j.err
+  use_srun: true
