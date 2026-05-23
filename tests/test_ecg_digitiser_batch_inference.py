@@ -72,7 +72,7 @@ def test_batched_inference_writes_summary_and_profiling(tmp_path: Path, monkeypa
     monkeypatch.setattr(batch_module, "load_digitize_helper_module", lambda repo_dir: FakeDigitizeHelper())
     monkeypatch.setattr(
         batch_module,
-        "compute_preflight_table",
+        "compute_batch_preflight_table",
         lambda **kwargs: pd.DataFrame(
             [
                 {"check": "repo_dir_exists", "ok": True, "value": str(repo_dir), "detail": ""},
@@ -160,7 +160,7 @@ def test_batched_inference_supports_torch_profiler_mode(tmp_path: Path, monkeypa
     monkeypatch.setattr(batch_module, "load_digitize_helper_module", lambda repo_dir: FakeDigitizeHelper())
     monkeypatch.setattr(
         batch_module,
-        "compute_preflight_table",
+        "compute_batch_preflight_table",
         lambda **kwargs: pd.DataFrame([{"check": "ok", "ok": True, "value": "ok", "detail": ""}]),
     )
     monkeypatch.setattr(batch_module, "query_gpu_snapshot", lambda device_text: None)
@@ -217,3 +217,60 @@ def test_batched_inference_supports_torch_profiler_mode(tmp_path: Path, monkeypa
 
     assert len(exported_traces) == 1
     assert exported_traces[0].is_file()
+
+
+def test_batched_inference_supports_hybrid_refiner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo_dir = tmp_path / "external" / "ECG-Digitiser"
+    (repo_dir / "src" / "run").mkdir(parents=True)
+    (repo_dir / "src" / "run" / "digitize.py").write_text("print('stub')\n", encoding="utf-8")
+
+    input_image_dir = tmp_path / "images"
+    input_image_dir.mkdir()
+    create_png(input_image_dir / "sample.png", value=10)
+
+    monkeypatch.setattr(batch_module, "load_digitize_helper_module", lambda repo_dir: FakeDigitizeHelper())
+    monkeypatch.setattr(
+        batch_module,
+        "compute_batch_preflight_table",
+        lambda **kwargs: pd.DataFrame([{"check": "ok", "ok": True, "value": "ok", "detail": ""}]),
+    )
+    monkeypatch.setattr(batch_module, "query_gpu_snapshot", lambda device_text: None)
+    monkeypatch.setattr(batch_module, "load_hybrid_refiner_bundle", lambda checkpoint_path, device_text: {"ok": True})
+    monkeypatch.setattr(
+        batch_module,
+        "run_hybrid_refiner",
+        lambda *, bundle, provisional_waveform, provisional_visibility: (
+            np.ones_like(provisional_waveform, dtype=np.float32),
+            np.full((provisional_waveform.shape[0],), 0.75, dtype=np.float32),
+        ),
+    )
+    monkeypatch.setattr(
+        batch_module,
+        "run_command",
+        lambda command, **kwargs: (
+            Image.fromarray(np.ones((8, 8), dtype=np.uint8)).save(
+                Path(command[command.index("-o") + 1]) / "00000_sample.png"
+            ),
+            SimpleNamespace(returncode=0, stdout="ok\n", stderr=""),
+        )[1],
+    )
+
+    cfg = {
+        "repo_dir": str(repo_dir),
+        "input_image_dir": str(input_image_dir),
+        "work_dir": str(tmp_path / "work"),
+        "model_dir": str(tmp_path / "model"),
+        "profiling_enabled": False,
+        "allow_failures": False,
+        "hybrid_refiner_checkpoint": str(tmp_path / "hybrid.ckpt"),
+    }
+    (tmp_path / "hybrid.ckpt").write_text("stub", encoding="utf-8")
+
+    batch_module.run(cfg, preset_path=tmp_path / "preset.toml")
+
+    metadata_dir = tmp_path / "work" / "hybrid_metadata"
+    metadata_files = sorted(metadata_dir.glob("*.json"))
+    assert len(metadata_files) == 1
+    payload = json.loads(metadata_files[0].read_text(encoding="utf-8"))
+    assert payload["lead_count"] == 1
+    assert payload["leads"][0]["confidence"] == pytest.approx(0.75)

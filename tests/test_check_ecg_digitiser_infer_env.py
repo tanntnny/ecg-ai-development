@@ -19,7 +19,7 @@ def test_check_infer_env_succeeds_when_inputs_and_preflight_exist(tmp_path: Path
     monkeypatch.setattr(check_module, "load_digitize_helper_module", lambda repo_dir: object())
     monkeypatch.setattr(
         check_module,
-        "compute_preflight_table",
+        "compute_batch_preflight_table",
         lambda **kwargs: pd.DataFrame([{"check": "ok", "ok": True, "value": "ok", "detail": ""}]),
     )
 

@@ -10,7 +10,7 @@ from rich.console import Console
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.inferences.ecg_digitiser_batch import (
-    compute_preflight_table,
+    compute_batch_preflight_table,
     load_digitize_helper_module,
     resolve_inference_config,
 )
@@ -39,14 +39,16 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     model_dir = resolve_model_dir(cfg, project_root, repo_dir)
     model_results_dir = model_dir / "nnUNet_results"
     digitize_entrypoint = repo_dir / "src" / "run" / "digitize.py"
+    dataset_name = str(cfg.get("dataset_name", "")).strip() or "Dataset500_Signals"
     load_digitize_helper_module(repo_dir)
 
-    preflight_df = compute_preflight_table(
+    preflight_df = compute_batch_preflight_table(
         input_image_dir=input_image_dir,
         repo_dir=repo_dir,
         model_dir=model_dir,
         model_results_dir=model_results_dir,
         digitize_entrypoint=digitize_entrypoint,
+        dataset_name=dataset_name,
     )
     console.print("[bold]ECG Digitiser Inference Preflight[/bold]")
     console.print(preflight_df.to_string(index=False))

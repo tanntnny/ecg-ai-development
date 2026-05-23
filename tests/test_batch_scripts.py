@@ -19,6 +19,7 @@ def test_slurm_batch_scripts_have_sbatch_directives() -> None:
         "prepare_ecg_digitiser_data.sh",
         "train_ecg_digitiser.sh",
         "infer_ecg_digitiser_batch.sh",
+        "infer_ecg_digitiser_hybrid.sh",
         "create_extracted_ecg_v2.sh",
         "finetune_ecg_digitiser_v2.sh",
     ):
@@ -55,6 +56,15 @@ def test_infer_batch_script_runs_new_preflight_and_entrypoint() -> None:
     assert "#SBATCH --gpus-per-node=1" in script_text
     assert "src/check_ecg_digitiser_infer_env.py" in script_text
     assert "src/inference.py ecg_digitiser_batch" in script_text
+
+
+def test_hybrid_infer_batch_script_runs_new_preflight_and_entrypoint() -> None:
+    script_path = BATCH_DIR / "infer_ecg_digitiser_hybrid.sh"
+    script_text = script_path.read_text(encoding="utf-8")
+
+    assert "#SBATCH --gpus-per-node=1" in script_text
+    assert "src/check_ecg_digitiser_hybrid_env.py" in script_text
+    assert "src/inference.py ecg_digitiser_hybrid" in script_text
 
 
 def test_create_extracted_ecg_v2_batch_script_runs_notebook_runner() -> None:

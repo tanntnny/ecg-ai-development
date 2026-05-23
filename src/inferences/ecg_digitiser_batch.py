@@ -38,6 +38,13 @@ from src.evals.ecg_digitiser import (
     resolve_model_dir,
     sort_paths,
 )
+from src.hybrid_ecg_digitiser import (
+    DEFAULT_SIGNAL_SAMPLES,
+    ensure_dense_waveforms,
+    lead_metadata_rows,
+    lead_order_from_mapping,
+    signals_to_dense_matrix,
+)
 from src.pipeline.config import load_preset, merge_stage_config
 from src.pipeline.ecg_digitiser_support import (
     StageProgressTracker,
@@ -183,6 +190,37 @@ def load_digitize_helper_module(repo_dir: Path) -> ModuleType:
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def load_hybrid_refiner_bundle(checkpoint_path: Path, device_text: str) -> dict[str, Any]:
+    from src.models.hybrid_ecg_digitiser_module import HybridEcgDigitiserLitModule
+
+    if not checkpoint_path.is_file():
+        raise FileNotFoundError(f"Hybrid refiner checkpoint not found: {checkpoint_path}")
+    device = torch.device(device_text if str(device_text).strip() else "cpu")
+    module = HybridEcgDigitiserLitModule.load_from_checkpoint(str(checkpoint_path), map_location=device)
+    module.eval()
+    module.to(device)
+    return {"module": module, "device": device}
+
+
+def run_hybrid_refiner(
+    *,
+    bundle: dict[str, Any],
+    provisional_waveform: np.ndarray,
+    provisional_visibility: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    module = bundle["module"]
+    device = bundle["device"]
+    with torch.no_grad():
+        refined, confidence = module(
+            provisional_waveform=torch.from_numpy(np.asarray(provisional_waveform, dtype=np.float32)).unsqueeze(0).to(device),
+            provisional_visibility=torch.from_numpy(np.asarray(provisional_visibility, dtype=np.float32)).unsqueeze(0).to(device),
+        )
+    return (
+        refined.squeeze(0).detach().cpu().numpy().astype(np.float32),
+        confidence.squeeze(0).detach().cpu().numpy().astype(np.float32),
+    )
 
 
 def collect_input_inventory(
@@ -389,11 +427,11 @@ def save_segmentation_overlay(image_tensor: torch.Tensor, mask_tensor: torch.Ten
     plt.close(fig)
 
 
-def build_signals_from_prediction(
+def build_signal_values_from_prediction(
     rotated_image: torch.Tensor,
     mask_tensor: torch.Tensor,
     helper_module: ModuleType,
-) -> tuple[np.ndarray, list[str]]:
+) -> dict[str, np.ndarray | None]:
     signal_masks_cropped, signal_positions_cropped, _ = helper_module.cut_binary(
         mask_tensor, rotated_image
     )
@@ -408,8 +446,9 @@ def build_signals_from_prediction(
     sec_per_pixel = mm_per_pixel / 25
     mv_per_pixel = mm_per_pixel / 10
 
-    signals_predicted: dict[str, torch.Tensor | None] = {}
-    for lead, mask in signal_masks_cropped.items():
+    signals_predicted: dict[str, np.ndarray | None] = {}
+    for lead in lead_order_from_mapping(getattr(helper_module, "LEAD_LABEL_MAPPING", None)):
+        mask = signal_masks_cropped.get(lead)
         if mask is not None:
             signals_predicted[lead] = helper_module.vectorise(
                 rotated_image,
@@ -419,21 +458,28 @@ def build_signals_from_prediction(
                 mv_per_pixel,
                 helper_module.Y_SHIFT_RATIO,
                 lead,
-            )
+            ).detach().cpu().numpy()
         else:
             signals_predicted[lead] = None
+    return signals_predicted
 
-    signal_values = {
-        signal_name: signals_predicted[signal_name].numpy()
-        for signal_name in helper_module.LEAD_LABEL_MAPPING.keys()
-        if signals_predicted[signal_name] is not None
+
+def pack_signal_values(
+    signal_values: dict[str, np.ndarray | None],
+    *,
+    helper_module: ModuleType,
+) -> tuple[np.ndarray, list[str]]:
+    available = {
+        signal_name: np.asarray(signal_values[signal_name], dtype=np.float32)
+        for signal_name in lead_order_from_mapping(getattr(helper_module, "LEAD_LABEL_MAPPING", None))
+        if signal_values.get(signal_name) is not None
     }
-    if not signal_values:
+    if not available:
         raise ValueError("Signal dictionary is empty after vectorization.")
 
     num_samples = int(helper_module.LONG_SIGNAL_LENGTH_SEC * helper_module.FREQUENCY)
     signal_list: list[np.ndarray] = []
-    for signal in signal_values.values():
+    for signal in available.values():
         if len(signal) < num_samples:
             nan_signal = np.empty(num_samples)
             nan_signal[:] = np.nan
@@ -441,7 +487,7 @@ def build_signals_from_prediction(
             signal_list.append(nan_signal)
         else:
             signal_list.append(signal)
-    sig_names = list(signal_values.keys())
+    sig_names = list(available.keys())
     signals = np.array(signal_list).T
     if signals.shape[0] == 0:
         raise ValueError("Vectorized signal array is empty.")
@@ -450,6 +496,15 @@ def build_signals_from_prediction(
         min_val = np.nanmin(signals)
         signals = (signals - min_val) / (max_val - min_val) * 2 - 1
     return signals, sig_names
+
+
+def build_signals_from_prediction(
+    rotated_image: torch.Tensor,
+    mask_tensor: torch.Tensor,
+    helper_module: ModuleType,
+) -> tuple[np.ndarray, list[str]]:
+    signals_predicted = build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module)
+    return pack_signal_values(signals_predicted, helper_module=helper_module)
 
 
 def write_digitized_record(
@@ -472,6 +527,18 @@ def write_digitized_record(
         adc_gain=[helper_module.ADC_GAIN] * signals.shape[1],
         baseline=[helper_module.BASELINE] * signals.shape[1],
     )
+
+
+def write_hybrid_metadata(*, record_id: str, metadata_rows: list[dict[str, Any]], output_dir: Path) -> Path:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "record_id": record_id,
+        "leads": metadata_rows,
+        "lead_count": len(metadata_rows),
+    }
+    output_path = output_dir / f"{record_id}.json"
+    write_json(output_path, payload)
+    return output_path
 
 
 def maybe_profile_postprocess(
@@ -504,6 +571,8 @@ def process_prediction_row(
     raw_mask_dir: Path,
     overlay_dir: Path,
     digitized_dir: Path,
+    hybrid_metadata_dir: Path | None,
+    hybrid_bundle: dict[str, Any] | None,
     profiling_mode: str,
     profiler_trace_dir: Path,
     enable_torch_profiler: bool,
@@ -521,11 +590,52 @@ def process_prediction_row(
     rotated_image = pil_rgb_to_tensor(Image.open(staged_input_path))
     mask_tensor = grayscale_to_tensor(Image.open(public_mask_path))
 
-    def process_case() -> tuple[np.ndarray, list[str]]:
+    def process_case() -> tuple[np.ndarray, list[str], str | None]:
         save_segmentation_overlay(rotated_image, mask_tensor, overlay_path)
-        return build_signals_from_prediction(rotated_image, mask_tensor, helper_module)
+        signal_values = build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module)
+        signals, sig_names = pack_signal_values(signal_values, helper_module=helper_module)
+        hybrid_metadata_path: str | None = None
+        if hybrid_bundle is not None:
+            lead_order = lead_order_from_mapping(getattr(helper_module, "LEAD_LABEL_MAPPING", None))
+            provisional_waveform, provisional_visibility = signals_to_dense_matrix(
+                signal_values,
+                lead_order=lead_order,
+                target_samples=DEFAULT_SIGNAL_SAMPLES,
+            )
+            provisional_input = np.nan_to_num(provisional_waveform, nan=0.0).astype(np.float32)
+            refined_waveform, confidence = run_hybrid_refiner(
+                bundle=hybrid_bundle,
+                provisional_waveform=provisional_input,
+                provisional_visibility=provisional_visibility.astype(np.float32),
+            )
 
-    signals, sig_names = maybe_profile_postprocess(
+            fallback_source = ensure_dense_waveforms(
+                provisional_waveform,
+                provisional_visibility,
+                fill_missing=True,
+            )
+            fallback_mask = np.any(~np.isfinite(refined_waveform), axis=1)
+            if np.any(fallback_mask):
+                refined_waveform[fallback_mask] = fallback_source[fallback_mask]
+            metadata_rows = lead_metadata_rows(
+                lead_order=lead_order,
+                confidence=confidence.tolist(),
+                visibility=provisional_visibility,
+                fallback_used=fallback_mask.tolist(),
+            )
+            if hybrid_metadata_dir is not None:
+                hybrid_metadata_path = str(
+                    write_hybrid_metadata(
+                        record_id=record_id,
+                        metadata_rows=metadata_rows,
+                        output_dir=hybrid_metadata_dir,
+                    ).resolve()
+                )
+            signals = refined_waveform.T
+            sig_names = list(lead_order)
+        return signals, sig_names, hybrid_metadata_path
+
+    signals, sig_names, hybrid_metadata_path = maybe_profile_postprocess(
         profiling_mode=profiling_mode,
         trace_dir=profiler_trace_dir,
         trace_name=record_id,
@@ -547,6 +657,7 @@ def process_prediction_row(
         "digitized_dat_path": str((digitized_dir / f"{record_id}.dat").resolve()),
         "digitized_hea_path": str((digitized_dir / f"{record_id}.hea").resolve()),
         "signal_shape": list(signals.shape),
+        "hybrid_metadata_path": hybrid_metadata_path,
     }
 
 
@@ -622,13 +733,20 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     allow_failures = bool(cfg.get("allow_failures", True))
     profiling_enabled = bool(cfg.get("profiling_enabled", True))
     profiling_mode = str(cfg.get("profiling_mode", "stage+gpu"))
+    hybrid_refiner_checkpoint = normalize_path(cfg.get("hybrid_refiner_checkpoint"), project_root)
 
     staged_input_dir = normalize_path(cfg.get("run_input_dir"), project_root) or (work_dir / "input").resolve()
     segmentation_workspace_dir = (work_dir / "segmentation_workspace").resolve()
     raw_mask_dir = (work_dir / "segmentation_raw").resolve()
     overlay_dir = (work_dir / "segmentation_overlay").resolve()
     digitized_dir = normalize_path(cfg.get("run_output_dir"), project_root) or (work_dir / "digitized").resolve()
+    hybrid_metadata_dir = normalize_path(cfg.get("hybrid_metadata_dir"), project_root) or (work_dir / "hybrid_metadata").resolve()
     profiler_trace_dir = normalize_path(cfg.get("profiler_trace_dir"), project_root) or (work_dir / "profiler_traces").resolve()
+    hybrid_bundle = (
+        load_hybrid_refiner_bundle(hybrid_refiner_checkpoint, device)
+        if hybrid_refiner_checkpoint is not None
+        else None
+    )
 
     selected_inputs_df = collect_input_inventory(
         input_image_dir,
@@ -654,6 +772,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Work Dir", work_dir),
             ("Images Per Chunk", images_per_chunk),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
+            ("Hybrid Refiner", hybrid_refiner_checkpoint or "disabled"),
         ],
     )
 
@@ -702,7 +821,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     tracker.complete_stage("preflight", result={"checks": int(len(preflight_df))})
 
     if bool(cfg.get("overwrite_run_output", True)):
-        for path in (segmentation_workspace_dir, raw_mask_dir, overlay_dir, digitized_dir, profiler_trace_dir):
+        for path in (segmentation_workspace_dir, raw_mask_dir, overlay_dir, digitized_dir, hybrid_metadata_dir, profiler_trace_dir):
             if path.exists():
                 shutil.rmtree(path)
 
@@ -723,6 +842,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     raw_mask_dir.mkdir(parents=True, exist_ok=True)
     overlay_dir.mkdir(parents=True, exist_ok=True)
     digitized_dir.mkdir(parents=True, exist_ok=True)
+    if hybrid_bundle is not None:
+        hybrid_metadata_dir.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
     env["nnUNet_results"] = str(model_results_dir)
@@ -814,6 +935,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                     raw_mask_dir=raw_mask_dir,
                     overlay_dir=overlay_dir,
                     digitized_dir=digitized_dir,
+                    hybrid_metadata_dir=hybrid_metadata_dir if hybrid_bundle is not None else None,
+                    hybrid_bundle=hybrid_bundle,
                     profiling_mode=profiling_mode,
                     profiler_trace_dir=profiler_trace_dir,
                     enable_torch_profiler=profiling_enabled and profiling_mode == "torch" and index <= int(cfg.get("torch_profiler_max_images", 4)),
@@ -860,6 +983,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                 "segmentation_raw": raw_mask_dir,
                 "segmentation_overlay": overlay_dir,
                 "digitized": digitized_dir,
+                **({"hybrid_metadata": hybrid_metadata_dir} if hybrid_bundle is not None else {}),
             }
         ),
         detail={"work_dir": work_dir},
@@ -903,6 +1027,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         "raw_mask_dir": str(raw_mask_dir),
         "overlay_dir": str(overlay_dir),
         "digitized_dir": str(digitized_dir),
+        "hybrid_metadata_dir": str(hybrid_metadata_dir) if hybrid_bundle is not None else None,
         "selected_images": int(len(selected_inputs_df)),
         "staged_images": int(len(staged_df)),
         "digitized_images": int(len(successful_postprocess)),
@@ -912,6 +1037,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         "configuration": configuration,
         "plans_name": plans_name,
         "checkpoint_name": checkpoint_name,
+        "hybrid_refiner_checkpoint": str(hybrid_refiner_checkpoint) if hybrid_refiner_checkpoint is not None else None,
         "profiling_path": str((work_dir / "profiling.json").resolve()),
         "profiling": profiling_payload["totals"],
     }

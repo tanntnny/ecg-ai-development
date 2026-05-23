@@ -35,6 +35,13 @@ def test_check_infer_env_script_has_shebang_and_passes_bash_n() -> None:
     subprocess.run(["bash", "-n", str(script_path)], check=True)
 
 
+def test_check_hybrid_infer_env_script_has_shebang_and_passes_bash_n() -> None:
+    script_path = PROJECT_ROOT / "scripts" / "check_ecg_digitiser_hybrid_env.sh"
+    first_line = script_path.read_text(encoding="utf-8").splitlines()[0]
+    assert first_line == "#!/usr/bin/env bash"
+    subprocess.run(["bash", "-n", str(script_path)], check=True)
+
+
 def test_check_extract_ecg_v2_env_script_has_shebang_and_passes_bash_n() -> None:
     script_path = PROJECT_ROOT / "scripts" / "check_extract_ecg_v2_env.sh"
     first_line = script_path.read_text(encoding="utf-8").splitlines()[0]

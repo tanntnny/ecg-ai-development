@@ -1,0 +1,32 @@
+name = "ecg-digitiser-hybrid-infer"
+
+[ecg_digitiser_hybrid]
+repo_dir = "external/ECG-Digitiser"
+input_image_dir = "data/extracted-ecg-v2/raw/images"
+work_dir = "outputs/ecg-digitiser-hybrid-infer"
+run_input_dir = ""
+run_output_dir = ""
+model_dir = ""
+train_work_dir = "outputs/ecg-digitiser-finetune-v2-train"
+dataset_name = "Dataset501_ExtractedECGV2"
+trainer_name = "nnUNetTrainer"
+configuration = "2d"
+plans_name = "nnUNetPlans"
+checkpoint_name = "checkpoint_best.pth"
+folds = [0]
+images_per_chunk = -1
+npp = 3
+nps = 3
+device = "cuda"
+max_iters = -1
+image_prefixes = []
+sort_by = "name"
+allow_failures = true
+verbose = true
+overwrite_run_output = true
+profiling_enabled = true
+profiling_mode = "stage+gpu"
+profiler_trace_dir = ""
+torch_profiler_max_images = 4
+hybrid_refiner_checkpoint = "outputs/hybrid-digitiser/latest.ckpt"
+hybrid_metadata_dir = ""

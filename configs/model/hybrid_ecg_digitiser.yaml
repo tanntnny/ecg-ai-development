@@ -1,0 +1,24 @@
+_target_: src.models.hybrid_ecg_digitiser_module.HybridEcgDigitiserLitModule
+
+net:
+  _target_: src.models.hybrid_ecg_digitiser_module.HybridWaveformRefiner
+  num_leads: 12
+  hidden_channels: 64
+  num_blocks: 4
+
+optimizer:
+  _target_: torch.optim.AdamW
+  _partial_: true
+  lr: 0.0003
+  weight_decay: 0.0001
+
+scheduler:
+  _target_: torch.optim.lr_scheduler.ReduceLROnPlateau
+  _partial_: true
+  mode: min
+  factor: 0.5
+  patience: 5
+
+smoothness_weight: 0.05
+confidence_weight: 0.1
+compile: false

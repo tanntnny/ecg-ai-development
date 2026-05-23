@@ -20,9 +20,15 @@ def main() -> None:
         sys.argv = [sys.argv[0], *sys.argv[2:]]
         ecg_digitiser_batch_main()
         return
+    if len(sys.argv) > 1 and sys.argv[1] == "ecg_digitiser_hybrid":
+        from src.inferences.ecg_digitiser_hybrid import main as ecg_digitiser_hybrid_main
+
+        sys.argv = [sys.argv[0], *sys.argv[2:]]
+        ecg_digitiser_hybrid_main()
+        return
 
     raise SystemExit(
-        "Unknown inference task. Supported tasks: ecg_digitiser_batch"
+        "Unknown inference task. Supported tasks: ecg_digitiser_batch, ecg_digitiser_hybrid"
     )
 
 
