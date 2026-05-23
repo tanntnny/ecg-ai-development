@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
-: "${FINETUNE_PRESET_PATH:=conf/presets/ecg-digitiser-finetune-v2.toml}"
+: "${FINETUNE_PRESET_PATH:=}"
 : "${PYTHON_BIN:=python}"
 : "${ENABLE_MODULES:=0}"
 : "${ENABLE_CONDA:=0}"
@@ -14,7 +14,14 @@ source "$REPO_ROOT/scripts/slurm/common.sh"
 source "$REPO_ROOT/scripts/slurm/hf.sh"
 
 cd "$REPO_ROOT"
-if [[ -n "${PRESET_PATH:-}" ]] && [[ "$PRESET_PATH" != "$FINETUNE_PRESET_PATH" ]]; then
+if [[ -z "$FINETUNE_PRESET_PATH" ]]; then
+  if [[ -n "${PRESET_PATH:-}" ]]; then
+    FINETUNE_PRESET_PATH="$PRESET_PATH"
+    echo "[check_ecg_digitiser_finetune_v2_env.sh] Using legacy PRESET_PATH for finetune preset override: $PRESET_PATH" >&2
+  else
+    FINETUNE_PRESET_PATH="conf/presets/ecg-digitiser-finetune-v2.toml"
+  fi
+elif [[ -n "${PRESET_PATH:-}" ]] && [[ "$PRESET_PATH" != "$FINETUNE_PRESET_PATH" ]]; then
   echo "[check_ecg_digitiser_finetune_v2_env.sh] Ignoring inherited PRESET_PATH in favor of FINETUNE_PRESET_PATH: $PRESET_PATH" >&2
 fi
 PRESET_PATH="$FINETUNE_PRESET_PATH"

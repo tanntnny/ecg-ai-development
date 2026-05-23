@@ -305,6 +305,8 @@ def run(cfg: dict[str, Any], preset_path: Path) -> None:
     nnunet_compile = resolve_nnunet_compile_env(cfg)
     if nnunet_compile is not None:
         env["nnUNet_compile"] = nnunet_compile
+    if pretrained_weights_path is not None and "TORCH_FORCE_WEIGHTS_ONLY_LOAD" not in env:
+        env.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 
     required_clis = required_nnunet_clis(cfg)
     nnunet_dir = resolve_nnunet_dir(cfg, project_root)

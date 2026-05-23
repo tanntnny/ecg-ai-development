@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import time
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,8 @@ WORKFLOW_NAME = "prepare_ecg_digitiser_finetune_v2"
 DEFAULT_DATASET_ID = 501
 DEFAULT_DATASET_NAME = "Dataset501_ExtractedECGV2"
 EXPECTED_LEADS = tuple(LEAD_ORDER)
+PROGRESS_LOG_EVERY_CASES = 25
+PROGRESS_LOG_EVERY_SECONDS = 30.0
 
 
 def _resolve_project_root() -> Path:
@@ -255,6 +258,60 @@ def run(cfg: Any) -> None:
         output_dirs = _prepare_output_dirs(dataset_output_dir)
         manifest_rows: list[dict[str, Any]] = []
         prepared_cases: list[dict[str, Any]] = []
+        stage_started = time.time()
+        last_progress_log_at = 0.0
+        last_progress_logged_completed = 0
+
+        def log_progress(
+            *,
+            phase: str,
+            completed: int,
+            total_cases: int,
+            current_case: str,
+            force: bool = False,
+        ) -> None:
+            nonlocal last_progress_log_at, last_progress_logged_completed
+
+            now = time.time()
+            should_log = force
+            if not should_log and completed == 1:
+                should_log = True
+            if not should_log and completed == total_cases:
+                should_log = True
+            if not should_log and completed - last_progress_logged_completed >= PROGRESS_LOG_EVERY_CASES:
+                should_log = True
+            if not should_log and now - last_progress_log_at >= PROGRESS_LOG_EVERY_SECONDS:
+                should_log = True
+
+            detail = {
+                "progress": {
+                    "phase": phase,
+                    "completed": completed,
+                    "total": total_cases,
+                    "current_case": current_case,
+                    "prepared_count": len(prepared_cases),
+                    "skipped_count": int(sum(1 for row in manifest_rows if row["status"] != "prepared")),
+                    "elapsed_sec": round(now - stage_started, 1),
+                }
+            }
+            if total_cases > 0:
+                detail["progress"]["percent"] = round((completed / total_cases) * 100.0, 1)
+
+            message = None
+            if should_log:
+                progress = detail["progress"]
+                message = (
+                    f"prepare_dataset {phase}: {completed}/{total_cases}"
+                    f" ({progress['percent']}%)"
+                    f" prepared={progress['prepared_count']}"
+                    f" skipped={progress['skipped_count']}"
+                    f" elapsed={progress['elapsed_sec']}s"
+                    f" current_case={current_case}"
+                )
+                last_progress_log_at = now
+                last_progress_logged_completed = completed
+
+            tracker.update_stage("prepare_dataset", detail=detail, message=message)
 
         total = len(image_files)
         for index, image_path in enumerate(image_files, start=1):
@@ -313,15 +370,11 @@ def run(cfg: Any) -> None:
                 row["reason"] = str(exc)
                 manifest_rows.append(row)
 
-            tracker.update_stage(
-                "prepare_dataset",
-                detail={
-                    "progress": {
-                        "completed": index,
-                        "total": total,
-                        "current_case": case_name,
-                    }
-                },
+            log_progress(
+                phase="transform_cases",
+                completed=index,
+                total_cases=total,
+                current_case=case_name,
             )
 
         if not prepared_cases:
@@ -331,8 +384,16 @@ def run(cfg: Any) -> None:
                 + ", ".join(f"{reason} ({count})" for reason, count in reason_counts.items() if reason)
             )
 
+        tracker.update_stage(
+            "prepare_dataset",
+            message=(
+                f"prepare_dataset split_assignments: building train/val/test splits "
+                f"for {len(prepared_cases)} prepared cases"
+            ),
+        )
         assignments = build_split_assignments([item["case_name"] for item in prepared_cases], seed=split_seed)
-        for item in prepared_cases:
+        total_prepared = len(prepared_cases)
+        for write_index, item in enumerate(prepared_cases, start=1):
             case_name = str(item["case_name"])
             split = assignments[case_name]
             manifest = item["manifest"]
@@ -352,6 +413,12 @@ def run(cfg: Any) -> None:
             )
             Image.fromarray(np.asarray(item["image"], dtype=np.uint8), mode="L").save(image_path)
             Image.fromarray(mask, mode="L").save(label_path)
+            log_progress(
+                phase="write_dataset",
+                completed=write_index,
+                total_cases=total_prepared,
+                current_case=case_name,
+            )
 
         manifest_df = pd.DataFrame(manifest_rows)
         manifest_path = work_dir / "case_manifest.csv"
@@ -368,6 +435,10 @@ def run(cfg: Any) -> None:
         _write_dataset_json(
             dataset_output_dir,
             num_training=sum(1 for split in assignments.values() if split in {"train", "val"}),
+        )
+        tracker.update_stage(
+            "prepare_dataset",
+            message="prepare_dataset validate_dataset: validating nnUNet dataset channels",
         )
         validation = validate_nnunet_dataset_channels(dataset_output_dir)
 

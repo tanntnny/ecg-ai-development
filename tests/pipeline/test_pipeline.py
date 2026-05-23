@@ -222,6 +222,7 @@ def test_run_pipeline_preprocess_points_csv(tmp_path: Path) -> None:
 def test_run_pipeline_prepare_ecg_digitiser_finetune_v2_writes_dataset_and_splits(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     source_image_dir = tmp_path / "raw" / "images"
     source_points_dir = tmp_path / "raw" / "csv"
@@ -294,6 +295,12 @@ def test_run_pipeline_prepare_ecg_digitiser_finetune_v2_writes_dataset_and_split
     assert len(splits) == 1
     assert len(splits[0]["train"]) == 8
     assert len(splits[0]["val"]) == 1
+
+    captured = capsys.readouterr()
+    assert "prepare_dataset transform_cases:" in captured.out
+    assert "prepare_dataset split_assignments:" in captured.out
+    assert "prepare_dataset write_dataset:" in captured.out
+    assert "prepare_dataset validate_dataset:" in captured.out
 
 
 def test_resolve_points_for_image_accepts_image_space_csv(tmp_path: Path) -> None:

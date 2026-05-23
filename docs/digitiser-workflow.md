@@ -156,7 +156,7 @@ python tools/dev.py logs latest
 - The default prepare preset now uses `--num_images_per_ecg 1` to keep dataset generation and downstream JSON processing lighter by default.
 - `external/ECG-Digitiser` is a tracked git submodule. Fresh checkouts must run `git submodule update --init --recursive` before the prepare/train workflows.
 - nnUNet CLIs must come from the vendored `external/ECG-Digitiser/nnUNet` checkout installed into the active environment, for example with `INSTALL_NNUNET_LOCAL=1 bash scripts/install_project_requirements.sh`.
-- The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PRESET_PATH`, and `PYTHON_BIN` through the environment if needed.
+- The batch scripts target a modules + conda Lanta workflow. Override `MODULE_MAMBA`, `MODULE_CUDA`, `MODULE_GCC`, `CONDA_ENV`, `PYTHON_BIN`, and the stage-specific preset variable through the environment if needed. The finetune wrapper prefers `FINETUNE_PRESET_PATH` but still accepts legacy `PRESET_PATH` for compatibility.
 - The prepare batch wrapper also exposes `ECG_DIGITISER_DENSIFY_WORKERS` and defaults it to `8` so the `densify_plotted_pixels` stage can run in parallel without saturating shared storage.
 - The prepare batch wrapper also exposes `ECG_DIGITISER_NNUNET_WORKERS` and defaults it to `8` so `create_nnunet_dataset` can parallelize transfer, image conversion, and mask generation.
 - The prepare batch wrapper defaults `ECG_DIGITISER_RESUME=1`, which reuses previously completed prepare stages when `progress.json` and the expected stage outputs still match.

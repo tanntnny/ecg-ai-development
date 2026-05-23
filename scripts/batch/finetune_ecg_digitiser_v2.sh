@@ -20,7 +20,7 @@ else
   REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 fi
 
-: "${FINETUNE_PRESET_PATH:=conf/presets/ecg-digitiser-finetune-v2.toml}"
+: "${FINETUNE_PRESET_PATH:=}"
 : "${PYTHON_BIN:=python}"
 : "${ENABLE_MODULES:=1}"
 : "${ENABLE_CONDA:=1}"
@@ -30,7 +30,14 @@ fi
 source "$REPO_ROOT/scripts/slurm/common.sh"
 source "$REPO_ROOT/scripts/slurm/hf.sh"
 
-if [[ -n "${PRESET_PATH:-}" ]] && [[ "$PRESET_PATH" != "$FINETUNE_PRESET_PATH" ]]; then
+if [[ -z "$FINETUNE_PRESET_PATH" ]]; then
+  if [[ -n "${PRESET_PATH:-}" ]]; then
+    FINETUNE_PRESET_PATH="$PRESET_PATH"
+    echo "[finetune_ecg_digitiser_v2.sh] Using legacy PRESET_PATH for finetune preset override: $PRESET_PATH" >&2
+  else
+    FINETUNE_PRESET_PATH="conf/presets/ecg-digitiser-finetune-v2.toml"
+  fi
+elif [[ -n "${PRESET_PATH:-}" ]] && [[ "$PRESET_PATH" != "$FINETUNE_PRESET_PATH" ]]; then
   echo "[finetune_ecg_digitiser_v2.sh] Ignoring inherited PRESET_PATH in favor of FINETUNE_PRESET_PATH: $PRESET_PATH" >&2
 fi
 PRESET_PATH="$FINETUNE_PRESET_PATH"

@@ -201,6 +201,40 @@ def test_train_run_installs_splits_file_after_plan(tmp_path: Path, monkeypatch) 
     assert installed_path.read_text(encoding="utf-8") == splits_file.read_text(encoding="utf-8")
 
 
+def test_train_run_sets_torch_compat_env_for_pretrained_weights(tmp_path: Path, monkeypatch) -> None:
+    dataset_output_dir = tmp_path / "Dataset501_ExtractedECGV2"
+    dataset_output_dir.mkdir(parents=True)
+    (dataset_output_dir / "dataset.json").write_text("{}", encoding="utf-8")
+    work_dir = tmp_path / "train"
+    pretrained_weights = tmp_path / "checkpoint_best.pth"
+    pretrained_weights.write_text("checkpoint", encoding="utf-8")
+    captured_envs: list[dict[str, str]] = []
+
+    monkeypatch.setattr(train_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    def fake_run_command(command, env=None, **kwargs):
+        captured_envs.append(dict(env or {}))
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(train_module, "run_command", fake_run_command)
+
+    cfg = {
+        "dataset_id": 501,
+        "dataset_name": "Dataset501_ExtractedECGV2",
+        "dataset_output_dir": str(dataset_output_dir),
+        "work_dir": str(work_dir),
+        "folds": [0],
+        "run_find_best_configuration": False,
+        "disable_ensembling": True,
+        "pretrained_weights": str(pretrained_weights),
+    }
+
+    train_module.run(cfg, preset_path=tmp_path / "preset.toml")
+
+    assert captured_envs
+    assert all(env.get("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD") == "1" for env in captured_envs)
+
+
 def test_train_run_reports_actionable_missing_nnunet_clis(tmp_path: Path, monkeypatch) -> None:
     dataset_output_dir = tmp_path / "Dataset500_Signals"
     dataset_output_dir.mkdir(parents=True)
