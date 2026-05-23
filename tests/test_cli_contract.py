@@ -47,6 +47,7 @@ def test_submit_dry_run_uses_reusable_slurm_runner() -> None:
     assert "scripts/slurm/run.sh" in result.stdout
     assert "ML_STAGE=train" in result.stdout
     assert "ML_PRESET=conf/presets/ecg-digitiser-train-smoke.yaml" in result.stdout
+    assert "ML_USE_SRUN=0" in result.stdout
 
 
 def test_submit_rejects_unsupported_stage() -> None:

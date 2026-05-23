@@ -52,4 +52,4 @@ slurm:
   constraint: null
   output: logs/%x-%j.out
   error: logs/%x-%j.err
-  use_srun: true
+  use_srun: false

@@ -13,7 +13,7 @@ mkdir -p "$REPO_ROOT/logs"
 
 : "${ML_STAGE:?Set ML_STAGE to one of download, prepare, train, eval, inference.}"
 : "${ML_PRESET:?Set ML_PRESET to a preset path.}"
-: "${ML_USE_SRUN:=1}"
+: "${ML_USE_SRUN:=0}"
 
 export PYTHONPATH="$REPO_ROOT/src:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1

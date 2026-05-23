@@ -9,6 +9,7 @@ from pathlib import Path
 from utils.configs import PresetConfig
 
 VALID_SUBMIT_STAGES = {"download", "prepare", "train", "eval", "inference"}
+_SLURM_ENV_ALLOWLIST = {"SLURM_CONF"}
 
 
 class SlurmError(RuntimeError):
@@ -96,6 +97,8 @@ def submit_sbatch(
     if dry_run:
         return SlurmSubmitResult(command=cmd, dry_run=True)
 
+    submit_env = _build_submit_env()
+
     try:
         completed = subprocess.run(
             cmd,
@@ -103,6 +106,7 @@ def submit_sbatch(
             check=False,
             capture_output=True,
             text=True,
+            env=submit_env,
         )
     except FileNotFoundError as exc:
         raise SlurmError("`sbatch` was not found on PATH. Use `--dry-run` on non-Slurm machines.") from exc
@@ -164,6 +168,14 @@ def _append_option(cmd: list[str], name: str, value: object | None) -> None:
     if value is None or value == "":
         return
     cmd.append(f"--{name}={value}")
+
+
+def _build_submit_env() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("SLURM_") or key in _SLURM_ENV_ALLOWLIST
+    }
 
 
 def _first(*values):

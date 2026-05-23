@@ -133,7 +133,7 @@ class SlurmConfig:
     constraint: str | None = None
     output: str = "logs/%x-%j.out"
     error: str = "logs/%x-%j.err"
-    use_srun: bool = True
+    use_srun: bool = False
 
 
 @dataclass
