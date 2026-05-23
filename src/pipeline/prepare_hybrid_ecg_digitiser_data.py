@@ -241,8 +241,8 @@ def _build_extracted_artifact(
     artifact_dir: Path,
 ) -> dict[str, Any]:
     transformed = recompute_transformed_case(image_path, points_path, config=transform_config)
-    transformed_image = np.asarray(transformed["image"], dtype=np.uint8)
-    transformed_points = transformed["points"]
+    transformed_image = np.asarray(transformed["final_prethreshold_img"], dtype=np.uint8)
+    transformed_points = transformed["final_prethreshold_points"]
     mask = rasterize_multilabel_mask(
         {lead: np.asarray(transformed_points.get(lead, np.zeros((0, 2), dtype=np.float32))) for lead in LEAD_ORDER},
         shape=transformed_image.shape,
