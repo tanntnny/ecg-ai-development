@@ -28,6 +28,7 @@ from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import nnUNetTrainer
 from nnunetv2.training.nnUNetTrainer.variants.training_length.nnUNetTrainerSmokeDebug import (
     nnUNetTrainerSmokeDebug,
 )
+from nnunetv2.run.load_pretrained_weights import load_pretrained_weights
 
 
 def test_build_nnunet_commands_includes_plan_train_and_best_config() -> None:
@@ -233,6 +234,31 @@ def test_train_run_sets_torch_compat_env_for_pretrained_weights(tmp_path: Path, 
 
     assert captured_envs
     assert all(env.get("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD") == "1" for env in captured_envs)
+
+
+def test_load_pretrained_weights_skips_incompatible_shapes(tmp_path: Path) -> None:
+    model = torch.nn.Sequential(
+        torch.nn.Conv2d(1, 2, kernel_size=3),
+        torch.nn.Conv2d(2, 3, kernel_size=3),
+    )
+    original_second_weight = model[1].weight.detach().clone()
+    original_second_bias = model[1].bias.detach().clone()
+
+    checkpoint_path = tmp_path / "checkpoint_best.pth"
+    pretrained_state = {
+        "0.weight": torch.full_like(model[0].weight, 5.0),
+        "0.bias": torch.full_like(model[0].bias, -2.0),
+        "1.weight": torch.zeros((4, 2, 3, 3), dtype=model[1].weight.dtype),
+        "1.bias": torch.zeros((4,), dtype=model[1].bias.dtype),
+    }
+    torch.save({"network_weights": pretrained_state}, checkpoint_path)
+
+    load_pretrained_weights(model, str(checkpoint_path), verbose=True)
+
+    assert torch.all(model[0].weight == 5.0)
+    assert torch.all(model[0].bias == -2.0)
+    assert torch.equal(model[1].weight, original_second_weight)
+    assert torch.equal(model[1].bias, original_second_bias)
 
 
 def test_train_run_reports_actionable_missing_nnunet_clis(tmp_path: Path, monkeypatch) -> None:
