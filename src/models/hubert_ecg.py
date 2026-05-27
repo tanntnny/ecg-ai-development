@@ -9,7 +9,7 @@ def build_model(cfg: PresetConfig):
     import torch
     from transformers import AutoModel
 
-    from src.models.hubert_ecg_module import HubertEcgLitModule
+    from .hubert_ecg_module import HubertEcgLitModule
 
     params = cfg.model.params
     backbone_name = params.get("backbone_name", "Edoardo-BS/hubert-ecg-small")

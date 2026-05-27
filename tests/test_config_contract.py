@@ -28,19 +28,39 @@ def test_all_presets_are_yaml_full_contracts() -> None:
 def test_ecg_stage_params_are_preserved() -> None:
     cfg = load_config(ROOT / "conf/presets/ecg-digitiser-train-smoke.yaml")
 
-    assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.engine == "lightning"
     assert cfg.train.enabled is True
-    assert cfg.train.name == "ecg_digitiser_train"
-    assert cfg.train.params["trainer_name"] == "nnUNetTrainerSmokeDebug"
+    assert cfg.train.name is None
+    assert cfg.data.params["dataset_root"] == "outputs/ecg-digitiser-prepare-smoke/Dataset500_Signals"
+    assert cfg.model.params["num_classes"] == 13
     assert cfg.runtime.output_dir == str(ROOT / "outputs/ecg-digitiser-train-smoke")
 
 
-def test_sequence_prepare_preset_preserves_ordered_steps() -> None:
+def test_extract_prepare_preset_uses_single_entry_workflow() -> None:
     cfg = load_config(ROOT / "conf/presets/ecg-extracted-alpha-v1.yaml")
 
-    steps = cfg.prepare.params["steps"]
-    assert [step["name"] for step in steps] == ["extract_ecg", "build_ecg_data_csv", "preprocess_ecg"]
-    assert steps[0]["params"]["target_fs"] == 100
+    assert cfg.data.name == "extracted_ecg_v2"
+    assert cfg.prepare.name == "extract_ecg_dataset"
+    assert cfg.prepare.params["extract_ecg"]["target_fs"] == 100
+    assert cfg.prepare.params["build_ecg_data_csv"]["id_column"] == "row.id"
+    assert cfg.prepare.params["preprocess_ecg"]["source_type"] == "wav_manifest"
+
+
+def test_no_ecg_preset_uses_removed_external_engine_or_sequence() -> None:
+    for preset_path in sorted((ROOT / "conf/presets").glob("ecg-*.yaml")):
+        cfg = load_config(preset_path)
+        assert cfg.engine == "lightning"
+        assert cfg.prepare.name != "pipeline_sequence"
+
+
+def test_risk_train_preset_wires_supervised_manifest_and_stats() -> None:
+    cfg = load_config(ROOT / "conf/presets/ecg-digitiser-risk-train.yaml")
+
+    assert cfg.data.name == "ecg_digitiser"
+    assert cfg.model.name == "ecg_digitiser_risk"
+    assert cfg.data.params["supervised_manifest_csv"] == "outputs/ecg-digitiser-risk-train/supervised_manifest.csv"
+    assert cfg.data.params["target_stats_json"] == "outputs/ecg-digitiser-risk-train/target_stats.json"
+    assert cfg.prepare.params["target_metadata_csv"] == "data/extracted-ecg-v2/preprocessed/data_config.csv"
 
 
 def test_task_field_is_rejected(tmp_path: Path) -> None:
@@ -49,9 +69,9 @@ def test_task_field_is_rejected(tmp_path: Path) -> None:
         """
 id: bad
 engine: lightning
-task: mnist
+task: ecg_old
 data:
-  name: mnist
+  name: ecg_old
 model:
   name: mnist_cnn
 download:

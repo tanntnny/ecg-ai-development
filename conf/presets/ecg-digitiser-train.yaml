@@ -1,35 +1,23 @@
 id: ecg-digitiser-train
-description: Train ECG-Digitiser nnUNet model.
-engine: external_ecg_digitiser
+description: Train the native Lightning ECG digitiser segmentation model.
+engine: lightning
 data:
   name: ecg_digitiser
+  params:
+    dataset_root: outputs/ecg-digitiser-prepare/Dataset500_Signals
+    image_size: [512, 512]
 model:
   name: ecg_digitiser
+  params:
+    num_classes: 13
 download:
   enabled: false
 prepare:
   enabled: false
 train:
   enabled: true
-  name: ecg_digitiser_train
-  params:
-    dataset_output_dir: outputs/ecg-digitiser-prepare/Dataset500_Signals
-    dataset_name: Dataset500_Signals
-    work_dir: outputs/ecg-digitiser-train
-    dataset_id: 500
-    configuration: 2d
-    trainer_name: nnUNetTrainer
-    plans_name: nnUNetPlans
-    folds:
-    - 0
-    device: cuda
-    verify_dataset_integrity: true
-    clean: false
-    continue_training: false
-    run_find_best_configuration: true
-    disable_ensembling: true
   trainer:
-    max_epochs: 1
+    max_epochs: 20
     accelerator: auto
     devices: auto
     precision: 32-true

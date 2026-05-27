@@ -8,7 +8,7 @@ from utils.configs import PresetConfig
 def build_model(cfg: PresetConfig):
     import torch
 
-    from src.models.hybrid_ecg_digitiser_module import (
+    from .hybrid_ecg_digitiser_module import (
         HybridEcgDigitiserLitModule,
         HybridWaveformRefiner,
     )

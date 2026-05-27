@@ -182,6 +182,69 @@ def _resolve_cfg_value(cfg: Any, key: str, default: Any = None) -> Any:
     return getattr(cfg, key, default)
 
 
+def _first_present_value(values: pd.Series) -> Any:
+    for value in values.tolist():
+        if pd.isna(value):
+            continue
+        if isinstance(value, str) and value.strip() == "":
+            continue
+        return value
+    return None
+
+
+def _normalize_target_case_name(value: Any) -> str:
+    text = str(value).strip()
+    return text
+
+
+def _load_target_metadata_table(metadata_csv: Path) -> tuple[dict[str, dict[str, Any]], str]:
+    df = pd.read_csv(metadata_csv)
+    case_column = "name" if "name" in df.columns else "id" if "id" in df.columns else None
+    if case_column is None:
+        raise RuntimeError(f"Target metadata CSV must contain either 'name' or 'id': {metadata_csv}")
+    cv_column = "cv_risk" if "cv_risk" in df.columns else "cv" if "cv" in df.columns else None
+    if cv_column is None:
+        raise RuntimeError(f"Target metadata CSV must contain 'cv_risk' or 'cv': {metadata_csv}")
+    required = {case_column, "age", "sex", cv_column}
+    missing = [column for column in required if column not in df.columns]
+    if missing:
+        raise RuntimeError(f"Target metadata CSV is missing required columns {missing}: {metadata_csv}")
+
+    grouped_rows: dict[str, dict[str, Any]] = {}
+    for raw_case_name, group in df.groupby(case_column, sort=False):
+        case_name = _normalize_target_case_name(raw_case_name)
+        if case_name == "":
+            continue
+        age_value = pd.to_numeric(pd.Series([_first_present_value(group["age"])]), errors="coerce").iloc[0]
+        cv_value = pd.to_numeric(pd.Series([_first_present_value(group[cv_column])]), errors="coerce").iloc[0]
+        sex_value = _first_present_value(group["sex"])
+        grouped_rows[case_name] = {
+            "age": None if pd.isna(age_value) else float(age_value),
+            "sex": None if sex_value is None else str(sex_value).strip(),
+            "cv_risk": None if pd.isna(cv_value) else float(cv_value),
+        }
+    return grouped_rows, case_column
+
+
+def _compute_target_stats(supervised_df: pd.DataFrame) -> dict[str, Any]:
+    train_df = supervised_df[supervised_df["split"] == "train"].copy()
+    if train_df.empty:
+        raise RuntimeError("Supervised manifest has no train rows; cannot compute target normalization stats.")
+
+    stats: dict[str, Any] = {
+        "normalization": "train_split_standardize",
+        "train_count": int(len(train_df)),
+        "case_column": "case_name",
+    }
+    for column in ("age", "cv_risk"):
+        mean_value = float(train_df[column].mean())
+        std_value = float(train_df[column].std(ddof=0))
+        if not np.isfinite(std_value) or std_value <= 0:
+            std_value = 1.0
+        stats[column] = {"mean": mean_value, "std": std_value}
+    return stats
+
+
 def run(cfg: Any) -> None:
     console = Console()
     project_root = _resolve_project_root()
@@ -192,6 +255,7 @@ def run(cfg: Any) -> None:
     extract_preset_path = normalize_path(_resolve_cfg_value(pipeline_cfg, "extract_preset_path"), project_root)
     dataset_output_dir = normalize_path(_resolve_cfg_value(pipeline_cfg, "dataset_output_dir"), project_root)
     work_dir = normalize_path(_resolve_cfg_value(pipeline_cfg, "work_dir"), project_root)
+    target_metadata_csv = normalize_path(_resolve_cfg_value(pipeline_cfg, "target_metadata_csv"), project_root)
     if image_dir is None or points_dir is None or extract_preset_path is None or dataset_output_dir is None or work_dir is None:
         raise RuntimeError(
             "source_image_dir, source_points_dir, extract_preset_path, dataset_output_dir, and work_dir are required."
@@ -209,6 +273,8 @@ def run(cfg: Any) -> None:
         raise RuntimeError(f"dataset_output_dir must end with dataset_name '{dataset_name}'.")
     if not extract_preset_path.is_file():
         raise FileNotFoundError(f"Extract preset not found: {extract_preset_path}")
+    if target_metadata_csv is not None and not target_metadata_csv.is_file():
+        raise FileNotFoundError(f"Target metadata CSV not found: {target_metadata_csv}")
 
     source_summary = validate_source_inventory(
         image_dir=image_dir,
@@ -232,6 +298,7 @@ def run(cfg: Any) -> None:
             ("Work Dir", work_dir),
             ("Dataset ID", dataset_id),
             ("Split Seed", split_seed),
+            ("Target Metadata CSV", target_metadata_csv or "disabled"),
             ("Image Count", source_summary["image_count"]),
             ("Selected Cases", len(image_files)),
             ("Pairable Count", source_summary["pairable_count"]),
@@ -249,6 +316,7 @@ def run(cfg: Any) -> None:
             "dataset_output_dir": str(dataset_output_dir),
             "extract_preset_path": str(extract_preset_path),
             "split_seed": split_seed,
+            "target_metadata_csv": str(target_metadata_csv) if target_metadata_csv is not None else None,
         },
     )
 
@@ -413,12 +481,86 @@ def run(cfg: Any) -> None:
             )
             Image.fromarray(np.asarray(item["image"], dtype=np.uint8), mode="L").save(image_path)
             Image.fromarray(mask, mode="L").save(label_path)
+            manifest["prepared_image_path"] = str(image_path.resolve())
+            manifest["prepared_label_path"] = str(label_path.resolve())
             log_progress(
                 phase="write_dataset",
                 completed=write_index,
                 total_cases=total_prepared,
                 current_case=case_name,
             )
+
+        supervised_manifest_path = None
+        target_stats_path = None
+        supervised_summary = None
+        if target_metadata_csv is not None:
+            metadata_lookup, metadata_case_column = _load_target_metadata_table(target_metadata_csv)
+            supervised_rows: list[dict[str, Any]] = []
+            supervised_skip_reasons: dict[str, int] = {}
+
+            for row in manifest_rows:
+                if row["status"] != "prepared":
+                    continue
+                row["supervised_status"] = "skipped"
+                row["supervised_reason"] = ""
+                case_meta = metadata_lookup.get(str(row["case_name"]))
+                if case_meta is None:
+                    row["supervised_reason"] = "missing_target_metadata"
+                    supervised_skip_reasons[row["supervised_reason"]] = supervised_skip_reasons.get(row["supervised_reason"], 0) + 1
+                    continue
+
+                age_value = case_meta.get("age")
+                sex_value = case_meta.get("sex")
+                cv_risk_value = case_meta.get("cv_risk")
+                if age_value is None or sex_value in (None, "") or cv_risk_value is None:
+                    row["supervised_reason"] = "incomplete_target_metadata"
+                    supervised_skip_reasons[row["supervised_reason"]] = supervised_skip_reasons.get(row["supervised_reason"], 0) + 1
+                    continue
+
+                row["age"] = float(age_value)
+                row["sex"] = str(sex_value)
+                row["cv_risk"] = float(cv_risk_value)
+                row["supervised_status"] = "prepared"
+                supervised_rows.append(
+                    {
+                        "case_name": str(row["case_name"]),
+                        "split": str(row["split"]),
+                        "image_path": str(row["prepared_image_path"]),
+                        "label_path": str(row["prepared_label_path"]),
+                        "age": float(age_value),
+                        "sex": str(sex_value),
+                        "cv_risk": float(cv_risk_value),
+                    }
+                )
+
+            if not supervised_rows:
+                reason_text = ", ".join(f"{key} ({value})" for key, value in sorted(supervised_skip_reasons.items()))
+                raise RuntimeError(
+                    "No supervised risk rows were produced from the prepared cases. "
+                    + (f"Top reasons: {reason_text}" if reason_text else "Check target metadata joins.")
+                )
+
+            supervised_df = pd.DataFrame(supervised_rows)
+            target_stats = _compute_target_stats(supervised_df)
+            target_stats["source_metadata_csv"] = str(target_metadata_csv)
+            target_stats["source_case_column"] = metadata_case_column
+            target_stats["supervised_count"] = int(len(supervised_df))
+            target_stats["split_counts"] = {
+                split: int((supervised_df["split"] == split).sum())
+                for split in ("train", "val", "test")
+            }
+
+            supervised_manifest_path = work_dir / "supervised_manifest.csv"
+            target_stats_path = work_dir / "target_stats.json"
+            supervised_df.to_csv(supervised_manifest_path, index=False)
+            write_json(target_stats_path, target_stats)
+            supervised_summary = {
+                "supervised_manifest_path": str(supervised_manifest_path),
+                "target_stats_path": str(target_stats_path),
+                "supervised_count": int(len(supervised_df)),
+                "supervised_skipped_count": int(sum(supervised_skip_reasons.values())),
+                "supervised_skip_reasons": supervised_skip_reasons,
+            }
 
         manifest_df = pd.DataFrame(manifest_rows)
         manifest_path = work_dir / "case_manifest.csv"
@@ -458,6 +600,8 @@ def run(cfg: Any) -> None:
             "split_counts": split_counts,
             "validation": validation,
         }
+        if supervised_summary is not None:
+            summary["supervised"] = supervised_summary
         return summary
 
     prep_summary = tracker.run_stage("prepare_dataset", prepare_dataset)

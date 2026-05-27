@@ -9,7 +9,7 @@ def build_model(cfg: PresetConfig):
     import torch
     from chronos import Chronos2Pipeline
 
-    from src.models.chronos_2_module import Chronos2LitModule
+    from .chronos_2_module import Chronos2LitModule
 
     params = cfg.model.params
     pipeline_name = params.get("pipeline_name", "amazon/chronos-2")

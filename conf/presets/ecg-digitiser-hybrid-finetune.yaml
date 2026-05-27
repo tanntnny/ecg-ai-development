@@ -3,6 +3,9 @@ description: Prepare hybrid ECG-Digitiser refiner training artifacts.
 engine: lightning
 data:
   name: ecg_digitiser
+  params:
+    manifest_csv: outputs/ecg-digitiser-hybrid-finetune/manifest.csv
+    source_type: extracted_finetune
 model:
   name: hybrid_ecg_digitiser
 download:

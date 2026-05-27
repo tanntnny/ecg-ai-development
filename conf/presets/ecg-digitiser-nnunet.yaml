@@ -1,10 +1,15 @@
 id: ecg-digitiser-nnunet
-description: Evaluate external ECG-Digitiser nnUNet inference.
-engine: external_ecg_digitiser
+description: Evaluate the native Lightning ECG digitiser on the prepared test split.
+engine: lightning
 data:
   name: ecg_digitiser
+  params:
+    dataset_root: outputs/ecg-digitiser-prepare/Dataset500_Signals
+    image_size: [512, 512]
 model:
   name: ecg_digitiser
+  params:
+    num_classes: 13
 download:
   enabled: false
 prepare:
@@ -20,25 +25,8 @@ train:
       name: auto
 eval:
   enabled: true
-  name: ecg_digitiser
   checkpoint: best
   metrics: []
-  params:
-    repo_dir: external/ECG-Digitiser
-    input_image_dir: data/extracted-ecg-v2/raw/images
-    work_dir: outputs/ecg-digitiser-nnunet
-    run_input_dir: ''
-    run_output_dir: ''
-    model_dir: ''
-    train_work_dir: outputs/ecg-digitiser-train
-    max_iters: -1
-    image_prefixes: []
-    sort_by: name
-    allow_failures: true
-    verbose: true
-    show_image: false
-    overwrite_run_input: true
-    overwrite_run_output: false
 inference:
   enabled: false
   checkpoint: best

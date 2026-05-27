@@ -1,10 +1,13 @@
 id: ecg-digitiser-hybrid-infer
-description: Run hybrid ECG-Digitiser inference.
-engine: external_ecg_digitiser
+description: Run hybrid ECG-Digitiser inference on prepared artifact manifests.
+engine: lightning
 data:
   name: ecg_digitiser
+  params:
+    manifest_csv: outputs/ecg-digitiser-hybrid-finetune/manifest.csv
+    source_type: extracted_finetune
 model:
-  name: ecg_digitiser
+  name: hybrid_ecg_digitiser
 download:
   enabled: false
 prepare:
@@ -24,39 +27,7 @@ eval:
   metrics: []
 inference:
   enabled: true
-  name: ecg_digitiser_hybrid
   checkpoint: best
-  params:
-    repo_dir: external/ECG-Digitiser
-    input_image_dir: data/extracted-ecg-v2/raw/images
-    work_dir: outputs/ecg-digitiser-hybrid-infer
-    run_input_dir: ''
-    run_output_dir: ''
-    model_dir: ''
-    train_work_dir: outputs/ecg-digitiser-finetune-v2-train
-    dataset_name: Dataset501_ExtractedECGV2
-    trainer_name: nnUNetTrainer
-    configuration: 2d
-    plans_name: nnUNetPlans
-    checkpoint_name: checkpoint_best.pth
-    folds:
-    - 0
-    images_per_chunk: -1
-    npp: 3
-    nps: 3
-    device: cuda
-    max_iters: -1
-    image_prefixes: []
-    sort_by: name
-    allow_failures: true
-    verbose: true
-    overwrite_run_output: true
-    profiling_enabled: true
-    profiling_mode: stage+gpu
-    profiler_trace_dir: ''
-    torch_profiler_max_images: 4
-    hybrid_refiner_checkpoint: outputs/hybrid-digitiser/latest.ckpt
-    hybrid_metadata_dir: ''
 slurm:
   enabled: true
   account: null

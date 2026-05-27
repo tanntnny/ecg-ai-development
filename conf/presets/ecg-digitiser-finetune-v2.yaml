@@ -1,10 +1,17 @@
 id: ecg-digitiser-finetune-v2
-description: Prepare extracted-ECG v2 finetuning data and optionally train ECG-Digitiser.
-engine: external_ecg_digitiser
+description: Prepare extracted-ECG v2 data and fine-tune the native Lightning ECG digitiser.
+engine: lightning
 data:
   name: ecg_digitiser
+  params:
+    dataset_root: outputs/ecg-digitiser-finetune-v2/Dataset501_ExtractedECGV2
+    splits_file: outputs/ecg-digitiser-finetune-v2/splits_final.json
+    image_size: [512, 512]
 model:
   name: ecg_digitiser
+  params:
+    num_classes: 13
+    pretrained_checkpoint: outputs/ecg-digitiser-train-tiny/checkpoints/best.ckpt
 download:
   enabled: false
 prepare:
@@ -22,27 +29,8 @@ prepare:
     fallback_prefix_match: true
 train:
   enabled: true
-  name: ecg_digitiser_train
-  params:
-    dataset_output_dir: outputs/ecg-digitiser-finetune-v2/Dataset501_ExtractedECGV2
-    dataset_name: Dataset501_ExtractedECGV2
-    work_dir: outputs/ecg-digitiser-finetune-v2-train
-    dataset_id: 501
-    configuration: 2d
-    trainer_name: nnUNetTrainer
-    plans_name: nnUNetPlans
-    folds:
-    - 0
-    device: cuda
-    verify_dataset_integrity: true
-    clean: false
-    continue_training: false
-    run_find_best_configuration: false
-    disable_ensembling: true
-    pretrained_weights: outputs/ecg-digitiser-train-tiny/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer__nnUNetPlans__2d/fold_0/checkpoint_best.pth
-    splits_file: outputs/ecg-digitiser-finetune-v2/splits_final.json
   trainer:
-    max_epochs: 1
+    max_epochs: 20
     accelerator: auto
     devices: auto
     precision: 32-true

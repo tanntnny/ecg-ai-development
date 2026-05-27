@@ -178,7 +178,7 @@ def _write_metrics(path: Path, metrics: dict[str, Any]) -> None:
     serializable = {
         key: _to_python(value)
         for key, value in metrics.items()
-        if key.startswith(("train_", "val_", "test_"))
+        if key.startswith(("train_", "val_", "test_", "train/", "val/", "test/"))
     }
     path.write_text(yaml.safe_dump(serializable, sort_keys=False), encoding="utf-8")
 
@@ -186,21 +186,29 @@ def _write_metrics(path: Path, metrics: dict[str, Any]) -> None:
 def _write_predictions(path: Path, predictions: list[Any]) -> None:
     with path.open("w", encoding="utf-8") as handle:
         for batch in predictions:
-            preds = batch["pred"].tolist()
-            targets = batch["target"].tolist()
-            confidences = batch["confidence"].tolist()
-            batch_idx = int(batch["batch_idx"])
-            for row_idx, (pred, target, confidence) in enumerate(
-                zip(preds, targets, confidences, strict=True)
-            ):
-                record = {
-                    "batch_idx": batch_idx,
-                    "row_idx": row_idx,
-                    "prediction": int(pred),
-                    "target": int(target),
-                    "confidence": float(confidence),
-                }
-                handle.write(json.dumps(record) + "\n")
+            for record in _iter_prediction_records(batch):
+                handle.write(json.dumps(_to_python(record)) + "\n")
+
+
+def _iter_prediction_records(batch: Any) -> list[Any]:
+    if isinstance(batch, list):
+        return batch
+    if isinstance(batch, dict) and {"pred", "target", "confidence", "batch_idx"} <= set(batch):
+        preds = batch["pred"].tolist()
+        targets = batch["target"].tolist()
+        confidences = batch["confidence"].tolist()
+        batch_idx = int(batch["batch_idx"])
+        return [
+            {
+                "batch_idx": batch_idx,
+                "row_idx": row_idx,
+                "prediction": int(pred),
+                "target": int(target),
+                "confidence": float(confidence),
+            }
+            for row_idx, (pred, target, confidence) in enumerate(zip(preds, targets, confidences, strict=True))
+        ]
+    return [batch]
 
 
 def _to_python(value: Any) -> Any:

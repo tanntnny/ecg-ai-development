@@ -1,19 +1,17 @@
-id: hubert-ecg-smoke
-description: "Placeholder smoke preset for HubERT-ECG"
+id: ecg-digitiser-hybrid-infer-extracted-v2-test
+description: Run hybrid ECG digitiser inference on the extracted-v2 artifact test split.
 engine: lightning
-
 data:
-  name: hubert_ecg
-
+  name: ecg_digitiser
+  params:
+    manifest_csv: outputs/ecg-digitiser-hybrid-finetune/manifest.csv
+    source_type: extracted_finetune
 model:
-  name: hubert_ecg
-
+  name: hybrid_ecg_digitiser
 download:
   enabled: false
-
 prepare:
   enabled: false
-
 train:
   enabled: false
   trainer:
@@ -23,23 +21,19 @@ train:
     precision: 32-true
     strategy:
       name: auto
-
 eval:
   enabled: false
   checkpoint: best
-  metrics:
-    - accuracy
-
+  metrics: []
 inference:
-  enabled: false
+  enabled: true
   checkpoint: best
-
 slurm:
   enabled: true
   account: null
   partition: gpu
   qos: null
-  time: "02:00:00"
+  time: 04:00:00
   nodes: 1
   ntasks_per_node: 1
   gpus_per_node: 1

@@ -3,18 +3,16 @@ description: Extract ECG waveforms from image/point assets and build preprocesse
   tensors.
 engine: lightning
 data:
-  name: ecg_digitiser
+  name: extracted_ecg_v2
 model:
   name: ecg_digitiser
 download:
   enabled: false
 prepare:
   enabled: true
-  name: pipeline_sequence
+  name: extract_ecg_dataset
   params:
-    steps:
-    - name: extract_ecg
-      params:
+    extract_ecg:
         save_folder: data/ecg-alpha-v1
         target_fs: 100
         target_length: 500
@@ -138,8 +136,7 @@ prepare:
           max_width_ratio: 0.18
           max_height_ratio: 0.25
           min_fill_ratio: 0.35
-    - name: build_ecg_data_csv
-      params:
+    build_ecg_data_csv:
         save_folder: data/ecg-alpha-v1/cleaned
         target_fs: 100
         target_length: 500
@@ -150,8 +147,7 @@ prepare:
         excel_path: data/ecg-alpha-v1/raw/raw_sheet.xlsx
         sheet: final
         id_column: row.id
-    - name: preprocess_ecg
-      params:
+    preprocess_ecg:
         save_folder: data/ecg-alpha-v1
         target_fs: 100
         target_length: 500

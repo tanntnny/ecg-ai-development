@@ -1,0 +1,56 @@
+id: ecg-digitiser-risk-infer
+description: Run multitask ECG digitiser inference and write age, sex, cv_risk, and segmentation probability outputs.
+engine: lightning
+data:
+  name: ecg_digitiser
+  batch_size: 8
+  num_workers: 0
+  params:
+    supervised_manifest_csv: outputs/ecg-digitiser-risk-train/supervised_manifest.csv
+    target_stats_json: outputs/ecg-digitiser-risk-train/target_stats.json
+    image_size: [512, 512]
+    predict_split: test
+model:
+  name: ecg_digitiser_risk
+  params:
+    num_classes: 13
+    encoder_channels: [32, 64, 128, 256]
+    probability_encoder_channels: [32, 64, 128]
+    head_hidden_dim: 128
+download:
+  enabled: false
+prepare:
+  enabled: false
+train:
+  enabled: false
+  trainer:
+    max_epochs: 1
+    accelerator: auto
+    devices: auto
+    precision: 32-true
+    strategy:
+      name: auto
+eval:
+  enabled: false
+  checkpoint: best
+  metrics: []
+inference:
+  enabled: true
+  checkpoint: outputs/ecg-digitiser-risk-train/checkpoints/best.ckpt
+  params:
+    predict_split: test
+slurm:
+  enabled: true
+  account: null
+  partition: gpu
+  qos: null
+  time: 04:00:00
+  nodes: 1
+  ntasks_per_node: 1
+  gpus_per_node: 1
+  cpus_per_task: 8
+  mem: 32G
+  constraint: null
+  output: logs/%x-%j.out
+  error: logs/%x-%j.err
+  use_srun: false

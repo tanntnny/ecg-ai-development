@@ -44,7 +44,7 @@ eval:
 inference:
 ```
 
-Stages that do not apply remain present with `enabled: false`. ECG-Digitiser presets use `engine: external_ecg_digitiser` for nnUNet train/eval/inference and `data.name: ecg_digitiser` for download/prepare workflows.
+Stages that do not apply remain present with `enabled: false`. ECG-Digitiser presets now use `engine: lightning` for train, eval, and inference, with `data.name: ecg_digitiser` owning download and prepare workflows and `model.name` selecting the native Lightning implementation.
 
 ## Outputs
 

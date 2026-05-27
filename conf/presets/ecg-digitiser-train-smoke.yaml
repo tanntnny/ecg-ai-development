@@ -1,34 +1,22 @@
 id: ecg-digitiser-train-smoke
-description: Train ECG-Digitiser nnUNet model.
-engine: external_ecg_digitiser
+description: Smoke-test the native Lightning ECG digitiser segmentation model.
+engine: lightning
 data:
   name: ecg_digitiser
+  params:
+    dataset_root: outputs/ecg-digitiser-prepare-smoke/Dataset500_Signals
+    image_size: [256, 256]
 model:
   name: ecg_digitiser
+  params:
+    num_classes: 13
+    encoder_channels: [16, 32, 64, 96]
 download:
   enabled: false
 prepare:
   enabled: false
 train:
   enabled: true
-  name: ecg_digitiser_train
-  params:
-    dataset_output_dir: outputs/ecg-digitiser-prepare-smoke/Dataset500_Signals
-    dataset_name: Dataset500_Signals
-    work_dir: outputs/ecg-digitiser-train-smoke
-    dataset_id: 500
-    configuration: 2d
-    trainer_name: nnUNetTrainerSmokeDebug
-    plans_name: nnUNetPlans
-    folds:
-    - 0
-    device: cuda
-    verify_dataset_integrity: true
-    clean: false
-    continue_training: false
-    nnunet_compile: false
-    run_find_best_configuration: false
-    disable_ensembling: true
   trainer:
     max_epochs: 1
     accelerator: auto
