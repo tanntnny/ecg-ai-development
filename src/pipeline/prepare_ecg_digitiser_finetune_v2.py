@@ -197,6 +197,28 @@ def _normalize_target_case_name(value: Any) -> str:
     return text
 
 
+def _candidate_target_case_names(case_name: str) -> list[str]:
+    normalized = _normalize_target_case_name(case_name)
+    if normalized == "":
+        return []
+    candidates = [normalized]
+    stem, separator, suffix = normalized.rpartition("_")
+    if separator and suffix.isdigit() and stem:
+        candidates.append(stem)
+    return candidates
+
+
+def _lookup_target_metadata(
+    metadata_lookup: dict[str, dict[str, Any]],
+    case_name: str,
+) -> tuple[dict[str, Any] | None, str | None]:
+    for candidate in _candidate_target_case_names(case_name):
+        case_meta = metadata_lookup.get(candidate)
+        if case_meta is not None:
+            return case_meta, candidate
+    return None, None
+
+
 def _load_target_metadata_table(metadata_csv: Path) -> tuple[dict[str, dict[str, Any]], str]:
     df = pd.read_csv(metadata_csv)
     case_column = "name" if "name" in df.columns else "id" if "id" in df.columns else None
@@ -503,7 +525,7 @@ def run(cfg: Any) -> None:
                     continue
                 row["supervised_status"] = "skipped"
                 row["supervised_reason"] = ""
-                case_meta = metadata_lookup.get(str(row["case_name"]))
+                case_meta, matched_case_name = _lookup_target_metadata(metadata_lookup, str(row["case_name"]))
                 if case_meta is None:
                     row["supervised_reason"] = "missing_target_metadata"
                     supervised_skip_reasons[row["supervised_reason"]] = supervised_skip_reasons.get(row["supervised_reason"], 0) + 1
@@ -520,11 +542,13 @@ def run(cfg: Any) -> None:
                 row["age"] = float(age_value)
                 row["sex"] = str(sex_value)
                 row["cv_risk"] = float(cv_risk_value)
+                row["target_case_name"] = matched_case_name
                 row["supervised_status"] = "prepared"
                 supervised_rows.append(
                     {
                         "case_name": str(row["case_name"]),
-                        "split": str(row["split"]),
+                        "target_case_name": str(matched_case_name),
+                        "source_split": str(row["split"]),
                         "image_path": str(row["prepared_image_path"]),
                         "label_path": str(row["prepared_label_path"]),
                         "age": float(age_value),
@@ -539,6 +563,13 @@ def run(cfg: Any) -> None:
                     "No supervised risk rows were produced from the prepared cases. "
                     + (f"Top reasons: {reason_text}" if reason_text else "Check target metadata joins.")
                 )
+
+            supervised_assignments = build_split_assignments(
+                [str(item["case_name"]) for item in supervised_rows],
+                seed=split_seed,
+            )
+            for item in supervised_rows:
+                item["split"] = supervised_assignments[str(item["case_name"])]
 
             supervised_df = pd.DataFrame(supervised_rows)
             target_stats = _compute_target_stats(supervised_df)

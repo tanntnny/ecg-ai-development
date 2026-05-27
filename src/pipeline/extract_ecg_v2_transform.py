@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from src.pipeline.config import load_preset, merge_stage_config
+from src.pipeline.config import PipelineConfigError, load_preset, merge_stage_config
 from src.pipeline.extract_ecg import (
     DEFAULT_LEAD_ROWS,
     LEAD_ORDER,
@@ -37,8 +37,26 @@ def _cfg_section(cfg: Mapping[str, Any], key: str) -> dict[str, Any]:
 def load_transform_config(preset_path: str | Path) -> dict[str, Any]:
     preset = load_preset(preset_path)
     preset["_path"] = str(Path(preset_path).expanduser().resolve())
-    stage_cfg = merge_stage_config(preset, "extract_ecg")
+    stage_cfg = _resolve_extract_stage_config(preset)
     return build_transform_config(stage_cfg)
+
+
+def _resolve_extract_stage_config(preset: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        return merge_stage_config(preset, "extract_ecg")
+    except PipelineConfigError:
+        prepare_cfg = preset.get("prepare")
+        if not isinstance(prepare_cfg, Mapping):
+            raise
+        if prepare_cfg.get("name") != "extract_ecg_dataset":
+            raise
+        params = prepare_cfg.get("params")
+        if not isinstance(params, Mapping):
+            raise
+        extract_cfg = params.get("extract_ecg")
+        if not isinstance(extract_cfg, Mapping):
+            raise
+        return dict(extract_cfg)
 
 
 def build_transform_config(cfg: Mapping[str, Any]) -> dict[str, Any]:
