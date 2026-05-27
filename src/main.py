@@ -88,21 +88,24 @@ def run_prepare(cfg: PresetConfig) -> None:
     console.print(f"[green]Prepared data for[/green] {cfg.id}")
 
 
-def _ensure_prepare_outputs_for_train(cfg: PresetConfig) -> None:
-    if not cfg.prepare.enabled:
-        return
+def _require_prepare_outputs_for_train(cfg: PresetConfig) -> None:
     data_module = resolve_data_module(cfg.data.name)
-    if hasattr(data_module, "artifacts_ready") and data_module.artifacts_ready(cfg):
+    if not hasattr(data_module, "artifacts_ready"):
         return
-    console.print(f"[yellow]Prepare outputs missing for {cfg.id}; running prepare before train.[/yellow]")
-    data_module.prepare_data(cfg)
-    console.print(f"[green]Prepared data for[/green] {cfg.id}")
+    if data_module.artifacts_ready(cfg):
+        return
+    preset_path = cfg.runtime.preset_path or "<preset>"
+    raise FileNotFoundError(
+        f"Prepared data artifacts are missing for {cfg.id}. "
+        f"Train does not run prepare automatically. "
+        f"Run `python src/main.py prepare --preset {preset_path}` first."
+    )
 
 
 def run_train(cfg: PresetConfig) -> None:
     if _skip_disabled("train", cfg.train.enabled):
         return
-    _ensure_prepare_outputs_for_train(cfg)
+    _require_prepare_outputs_for_train(cfg)
     engine = resolve_engine(cfg.engine)
     engine.train(cfg)
 
