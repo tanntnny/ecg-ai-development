@@ -35,6 +35,23 @@ def prepare_data(cfg: PresetConfig) -> None:
     _run_named_workflow(cfg.prepare.name, cfg.prepare.params, cfg)
 
 
+def artifacts_ready(cfg: PresetConfig) -> bool:
+    if cfg.data.params.get("supervised_manifest_csv"):
+        manifest_path = Path(str(cfg.data.params["supervised_manifest_csv"])).expanduser()
+        stats_path = Path(str(cfg.data.params.get("target_stats_json", ""))).expanduser() if cfg.data.params.get("target_stats_json") else None
+        return manifest_path.is_file() and stats_path is not None and stats_path.is_file()
+
+    if cfg.data.params.get("manifest_csv"):
+        return Path(str(cfg.data.params["manifest_csv"])).expanduser().is_file()
+
+    dataset_root_value = cfg.data.params.get("dataset_root") or cfg.data.params.get("dataset_output_dir")
+    if not dataset_root_value:
+        return False
+    dataset_root = Path(str(dataset_root_value)).expanduser()
+    expected_dirs = [dataset_root / "imagesTr", dataset_root / "labelsTr"]
+    return all(path.is_dir() for path in expected_dirs)
+
+
 def build_datamodule(cfg: PresetConfig):
     if cfg.data.params.get("supervised_manifest_csv"):
         params: dict[str, Any] = dict(cfg.data.params)

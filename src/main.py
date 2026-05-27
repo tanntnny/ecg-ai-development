@@ -88,9 +88,21 @@ def run_prepare(cfg: PresetConfig) -> None:
     console.print(f"[green]Prepared data for[/green] {cfg.id}")
 
 
+def _ensure_prepare_outputs_for_train(cfg: PresetConfig) -> None:
+    if not cfg.prepare.enabled:
+        return
+    data_module = resolve_data_module(cfg.data.name)
+    if hasattr(data_module, "artifacts_ready") and data_module.artifacts_ready(cfg):
+        return
+    console.print(f"[yellow]Prepare outputs missing for {cfg.id}; running prepare before train.[/yellow]")
+    data_module.prepare_data(cfg)
+    console.print(f"[green]Prepared data for[/green] {cfg.id}")
+
+
 def run_train(cfg: PresetConfig) -> None:
     if _skip_disabled("train", cfg.train.enabled):
         return
+    _ensure_prepare_outputs_for_train(cfg)
     engine = resolve_engine(cfg.engine)
     engine.train(cfg)
 
