@@ -1,6 +1,8 @@
 id: ecg-digitiser-risk-train-smoke
 description: Smoke-test the multitask ECG digitiser risk model on a small extracted-v2 subset.
 engine: lightning
+runtime:
+  deterministic: false
 data:
   name: ecg_digitiser
   batch_size: 4

@@ -1,6 +1,8 @@
 id: ecg-digitiser-risk-train
 description: Train an end-to-end multitask ECG digitiser that predicts age, sex, and cv_risk from segmentation probabilities.
 engine: lightning
+runtime:
+  deterministic: false
 data:
   name: ecg_digitiser
   batch_size: 8
