@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import os
 from pathlib import Path
@@ -43,6 +44,12 @@ def train(cfg: PresetConfig) -> None:
         enable_checkpointing=cfg.train.trainer.enable_checkpointing,
     )
     trainer.fit(model, datamodule=datamodule)
+    _write_train_metrics_csv(
+        Path(cfg.runtime.output_dir) / "metrics" / "train-metrics.csv",
+        Path(logger.log_dir) / "metrics.csv",
+        trainer.callback_metrics,
+        final_epoch=max(trainer.current_epoch - 1, 0),
+    )
     _write_metrics(Path(cfg.runtime.output_dir) / "metrics" / "train_metrics.yaml", trainer.callback_metrics)
     console.print(f"[green]Training complete.[/green] Outputs: {cfg.runtime.output_dir}")
 
@@ -181,6 +188,82 @@ def _write_metrics(path: Path, metrics: dict[str, Any]) -> None:
         if key.startswith(("train_", "val_", "test_", "train/", "val/", "test/"))
     }
     path.write_text(yaml.safe_dump(serializable, sort_keys=False), encoding="utf-8")
+
+
+def _write_train_metrics_csv(
+    path: Path,
+    logger_metrics_path: Path,
+    final_metrics: dict[str, Any],
+    final_epoch: int,
+) -> None:
+    rows = _extract_epoch_metric_rows(logger_metrics_path)
+    if not rows:
+        fallback_row = {"epoch": final_epoch}
+        for key, value in final_metrics.items():
+            if not _is_train_or_val_metric(key):
+                continue
+            fallback_row[_normalize_metric_name(key)] = _to_python(value)
+        rows = [fallback_row]
+
+    fieldnames = ["epoch"]
+    metric_names = sorted({key for row in rows for key in row if key != "epoch"})
+    fieldnames.extend(metric_names)
+
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+
+
+def _extract_epoch_metric_rows(logger_metrics_path: Path) -> list[dict[str, Any]]:
+    if not logger_metrics_path.exists():
+        return []
+
+    rows_by_epoch: dict[int, dict[str, Any]] = {}
+    with logger_metrics_path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for raw_row in reader:
+            epoch = _parse_epoch(raw_row.get("epoch"))
+            if epoch is None:
+                continue
+
+            row = rows_by_epoch.setdefault(epoch, {"epoch": epoch})
+            for key, value in raw_row.items():
+                if key in {"epoch", "step"} or not _is_train_or_val_metric(key):
+                    continue
+                parsed_value = _parse_metric_value(value)
+                if parsed_value is None:
+                    continue
+                row[_normalize_metric_name(key)] = parsed_value
+
+    return [rows_by_epoch[epoch] for epoch in sorted(rows_by_epoch)]
+
+
+def _parse_epoch(value: str | None) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(float(value))
+    except ValueError:
+        return None
+
+
+def _parse_metric_value(value: str | None) -> Any | None:
+    if value in (None, ""):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return value
+
+
+def _is_train_or_val_metric(key: str) -> bool:
+    return key.startswith(("train_", "val_", "train/", "val/"))
+
+
+def _normalize_metric_name(key: str) -> str:
+    return key.replace("/", "_")
 
 
 def _write_predictions(path: Path, predictions: list[Any]) -> None:
