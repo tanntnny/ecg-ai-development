@@ -5,7 +5,7 @@ runtime:
   deterministic: false
 data:
   name: ecg_digitiser
-  batch_size: 4
+  batch_size: 8
   num_workers: 0
   max_train_samples: 12
   max_val_samples: 6

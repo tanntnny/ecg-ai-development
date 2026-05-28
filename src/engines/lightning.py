@@ -196,18 +196,24 @@ def _write_train_metrics_csv(
     final_metrics: dict[str, Any],
     final_epoch: int,
 ) -> None:
-    rows = _extract_epoch_metric_rows(logger_metrics_path)
+    rows = _flatten_epoch_metric_rows(_extract_epoch_metric_rows(logger_metrics_path))
     if not rows:
-        fallback_row = {"epoch": final_epoch}
+        fallback_rows: list[dict[str, Any]] = []
         for key, value in final_metrics.items():
             if not _is_train_or_val_metric(key):
                 continue
-            fallback_row[_normalize_metric_name(key)] = _to_python(value)
-        rows = [fallback_row]
+            normalized_key = _normalize_metric_name(key)
+            fallback_rows.append(
+                {
+                    "epoch": final_epoch,
+                    "split": _metric_split(normalized_key),
+                    "metric": _metric_base_name(normalized_key),
+                    "value": _to_python(value),
+                }
+            )
+        rows = fallback_rows
 
-    fieldnames = ["epoch"]
-    metric_names = sorted({key for row in rows for key in row if key != "epoch"})
-    fieldnames.extend(metric_names)
+    fieldnames = ["epoch", "split", "metric", "value"]
 
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -264,6 +270,35 @@ def _is_train_or_val_metric(key: str) -> bool:
 
 def _normalize_metric_name(key: str) -> str:
     return key.replace("/", "_")
+
+
+def _flatten_epoch_metric_rows(epoch_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    flattened_rows: list[dict[str, Any]] = []
+    for row in epoch_rows:
+        epoch = row["epoch"]
+        for key, value in sorted(row.items()):
+            if key == "epoch":
+                continue
+            flattened_rows.append(
+                {
+                    "epoch": epoch,
+                    "split": _metric_split(key),
+                    "metric": _metric_base_name(key),
+                    "value": value,
+                }
+            )
+    return flattened_rows
+
+
+def _metric_split(metric_name: str) -> str:
+    return metric_name.split("_", 1)[0]
+
+
+def _metric_base_name(metric_name: str) -> str:
+    parts = metric_name.split("_", 1)
+    if len(parts) == 2:
+        return parts[1]
+    return metric_name
 
 
 def _write_predictions(path: Path, predictions: list[Any]) -> None:

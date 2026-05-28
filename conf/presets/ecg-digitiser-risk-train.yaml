@@ -5,7 +5,7 @@ runtime:
   deterministic: false
 data:
   name: ecg_digitiser
-  batch_size: 8
+  batch_size: 32
   num_workers: 4
   params:
     supervised_manifest_csv: outputs/ecg-digitiser-risk-train/supervised_manifest.csv

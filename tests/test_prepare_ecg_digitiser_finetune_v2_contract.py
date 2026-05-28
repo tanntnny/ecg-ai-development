@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from pipeline.prepare_ecg_digitiser_finetune_v2 import _candidate_target_case_names, _lookup_target_metadata
+from collections import Counter
+
+from pipeline.prepare_ecg_digitiser_finetune_v2 import (
+    _candidate_target_case_names,
+    _lookup_target_metadata,
+    _normalize_sex_label,
+    build_split_assignments,
+)
 
 
 def test_target_metadata_lookup_supports_trailing_numeric_case_suffix() -> None:
@@ -17,3 +24,31 @@ def test_target_metadata_lookup_supports_trailing_numeric_case_suffix() -> None:
 def test_target_metadata_candidates_preserve_exact_name_first() -> None:
     assert _candidate_target_case_names("case_abc_1") == ["case_abc_1", "case_abc"]
     assert _candidate_target_case_names("case_abc") == ["case_abc"]
+
+
+def test_build_split_assignments_stratifies_sex_labels() -> None:
+    case_names = [f"female-{idx:02d}" for idx in range(10)] + [f"male-{idx:02d}" for idx in range(10)]
+    stratify_labels = {
+        case_name: ("female" if case_name.startswith("female-") else "male")
+        for case_name in case_names
+    }
+
+    assignments = build_split_assignments(case_names, seed=42, stratify_labels=stratify_labels)
+
+    split_counts = {
+        split: Counter(stratify_labels[case_name] for case_name, assigned_split in assignments.items() if assigned_split == split)
+        for split in ("train", "val", "test")
+    }
+
+    assert split_counts["train"] == Counter({"female": 8, "male": 8})
+    assert split_counts["val"] == Counter({"female": 1, "male": 1})
+    assert split_counts["test"] == Counter({"female": 1, "male": 1})
+
+
+def test_normalize_sex_label_accepts_common_encodings() -> None:
+    assert _normalize_sex_label("F") == "female"
+    assert _normalize_sex_label("Female") == "female"
+    assert _normalize_sex_label(1) == "female"
+    assert _normalize_sex_label("M") == "male"
+    assert _normalize_sex_label("Male") == "male"
+    assert _normalize_sex_label(0) == "male"

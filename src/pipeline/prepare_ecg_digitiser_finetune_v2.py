@@ -14,6 +14,7 @@ import rootutils
 from PIL import Image
 from rich.console import Console
 from rich.table import Table
+from sklearn.model_selection import train_test_split
 
 from src.pipeline.config import to_namespace
 from src.pipeline.ecg_digitiser_dataset import LEAD_LABEL_MAPPING, validate_nnunet_dataset_channels
@@ -89,7 +90,19 @@ def validate_source_inventory(
     }
 
 
-def build_split_assignments(case_names: list[str], *, seed: int) -> dict[str, str]:
+def _can_stratify(labels: list[str]) -> bool:
+    if len(set(labels)) < 2:
+        return False
+    counts = pd.Series(labels).value_counts()
+    return bool((counts >= 2).all())
+
+
+def build_split_assignments(
+    case_names: list[str],
+    *,
+    seed: int,
+    stratify_labels: dict[str, str] | None = None,
+) -> dict[str, str]:
     shuffled = list(sorted(case_names))
     rng = random.Random(seed)
     rng.shuffle(shuffled)
@@ -98,6 +111,41 @@ def build_split_assignments(case_names: list[str], *, seed: int) -> dict[str, st
     train_count = int(total * 0.8)
     val_count = int(total * 0.1)
     test_count = total - train_count - val_count
+
+    if total < 3:
+        assignments = {case_name: "train" for case_name in shuffled}
+        if total >= 2:
+            assignments[shuffled[-1]] = "val"
+        return assignments
+
+    if stratify_labels is not None:
+        labels = [str(stratify_labels[case_name]) for case_name in shuffled]
+        if _can_stratify(labels):
+            train_cases, temp_cases = train_test_split(
+                shuffled,
+                test_size=(val_count + test_count),
+                random_state=seed,
+                shuffle=True,
+                stratify=labels,
+            )
+            if val_count == 0:
+                val_cases, test_cases = [], list(temp_cases)
+            elif test_count == 0:
+                val_cases, test_cases = list(temp_cases), []
+            else:
+                temp_labels = [str(stratify_labels[case_name]) for case_name in temp_cases]
+                val_cases, test_cases = train_test_split(
+                    temp_cases,
+                    test_size=test_count / (val_count + test_count),
+                    random_state=seed,
+                    shuffle=True,
+                    stratify=temp_labels if _can_stratify(temp_labels) else None,
+                )
+
+            assignments = {case_name: "train" for case_name in train_cases}
+            assignments.update({case_name: "val" for case_name in val_cases})
+            assignments.update({case_name: "test" for case_name in test_cases})
+            return assignments
 
     assignments: dict[str, str] = {}
     for index, case_name in enumerate(shuffled):
@@ -246,6 +294,15 @@ def _load_target_metadata_table(metadata_csv: Path) -> tuple[dict[str, dict[str,
             "cv_risk": None if pd.isna(cv_value) else float(cv_value),
         }
     return grouped_rows, case_column
+
+
+def _normalize_sex_label(value: Any) -> str:
+    text = str(value).strip().lower()
+    if text in {"m", "male", "0", "0.0"}:
+        return "male"
+    if text in {"f", "female", "1", "1.0"}:
+        return "female"
+    raise ValueError(f"Unsupported sex label for stratification: {value!r}")
 
 
 def _compute_target_stats(supervised_df: pd.DataFrame) -> dict[str, Any]:
@@ -567,6 +624,10 @@ def run(cfg: Any) -> None:
             supervised_assignments = build_split_assignments(
                 [str(item["case_name"]) for item in supervised_rows],
                 seed=split_seed,
+                stratify_labels={
+                    str(item["case_name"]): _normalize_sex_label(item["sex"])
+                    for item in supervised_rows
+                },
             )
             for item in supervised_rows:
                 item["split"] = supervised_assignments[str(item["case_name"])]
