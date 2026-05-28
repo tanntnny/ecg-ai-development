@@ -54,6 +54,7 @@ from src.pipeline.ecg_digitiser_support import (
     shell_join,
     write_json,
 )
+from src.pipeline.segmentation_trace import build_trace_config, extract_waveforms_from_segmentation_mask
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -507,6 +508,29 @@ def build_signals_from_prediction(
     return pack_signal_values(signals_predicted, helper_module=helper_module)
 
 
+def merge_signal_values(
+    primary: dict[str, np.ndarray | None],
+    fallback: dict[str, np.ndarray | None],
+    *,
+    helper_module: ModuleType,
+) -> tuple[dict[str, np.ndarray | None], np.ndarray]:
+    lead_order = lead_order_from_mapping(getattr(helper_module, "LEAD_LABEL_MAPPING", None))
+    merged: dict[str, np.ndarray | None] = {}
+    fallback_used = np.zeros((len(lead_order),), dtype=bool)
+    for index, lead in enumerate(lead_order):
+        primary_values = primary.get(lead)
+        if primary_values is not None and np.asarray(primary_values).size > 0:
+            merged[lead] = np.asarray(primary_values, dtype=np.float32)
+            continue
+        fallback_values = fallback.get(lead)
+        if fallback_values is not None and np.asarray(fallback_values).size > 0:
+            merged[lead] = np.asarray(fallback_values, dtype=np.float32)
+            fallback_used[index] = True
+            continue
+        merged[lead] = None
+    return merged, fallback_used
+
+
 def write_digitized_record(
     *,
     record_id: str,
@@ -536,6 +560,13 @@ def write_hybrid_metadata(*, record_id: str, metadata_rows: list[dict[str, Any]]
         "leads": metadata_rows,
         "lead_count": len(metadata_rows),
     }
+    output_path = output_dir / f"{record_id}.json"
+    write_json(output_path, payload)
+    return output_path
+
+
+def write_trace_metadata(*, record_id: str, payload: dict[str, Any], output_dir: Path) -> Path:
+    output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{record_id}.json"
     write_json(output_path, payload)
     return output_path
@@ -572,7 +603,10 @@ def process_prediction_row(
     overlay_dir: Path,
     digitized_dir: Path,
     hybrid_metadata_dir: Path | None,
+    trace_metadata_dir: Path | None,
     hybrid_bundle: dict[str, Any] | None,
+    postprocess_mode: str,
+    trace_cfg: dict[str, Any],
     profiling_mode: str,
     profiler_trace_dir: Path,
     enable_torch_profiler: bool,
@@ -590,9 +624,43 @@ def process_prediction_row(
     rotated_image = pil_rgb_to_tensor(Image.open(staged_input_path))
     mask_tensor = grayscale_to_tensor(Image.open(public_mask_path))
 
-    def process_case() -> tuple[np.ndarray, list[str], str | None]:
+    def process_case() -> tuple[np.ndarray, list[str], str | None, str | None]:
         save_segmentation_overlay(rotated_image, mask_tensor, overlay_path)
-        signal_values = build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module)
+        trace_metadata_path: str | None = None
+        if postprocess_mode == "viterbi_trace":
+            traced_signal_values, trace_metadata = extract_waveforms_from_segmentation_mask(
+                rotated_image,
+                mask_tensor,
+                helper_module,
+                trace_cfg,
+            )
+            if trace_metadata_dir is not None:
+                trace_metadata_path = str(
+                    write_trace_metadata(
+                        record_id=record_id,
+                        payload=trace_metadata,
+                        output_dir=trace_metadata_dir,
+                    ).resolve()
+                )
+            if trace_metadata.get("fallback_leads"):
+                legacy_signal_values = build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module)
+                signal_values, fallback_used = merge_signal_values(
+                    traced_signal_values,
+                    legacy_signal_values,
+                    helper_module=helper_module,
+                )
+            else:
+                signal_values = traced_signal_values
+                fallback_used = np.zeros(
+                    (len(lead_order_from_mapping(getattr(helper_module, "LEAD_LABEL_MAPPING", None))),),
+                    dtype=bool,
+                )
+        else:
+            signal_values = build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module)
+            fallback_used = np.zeros(
+                (len(lead_order_from_mapping(getattr(helper_module, "LEAD_LABEL_MAPPING", None))),),
+                dtype=bool,
+            )
         signals, sig_names = pack_signal_values(signal_values, helper_module=helper_module)
         hybrid_metadata_path: str | None = None
         if hybrid_bundle is not None:
@@ -621,7 +689,7 @@ def process_prediction_row(
                 lead_order=lead_order,
                 confidence=confidence.tolist(),
                 visibility=provisional_visibility,
-                fallback_used=fallback_mask.tolist(),
+                fallback_used=np.logical_or(fallback_mask, fallback_used).tolist(),
             )
             if hybrid_metadata_dir is not None:
                 hybrid_metadata_path = str(
@@ -633,9 +701,9 @@ def process_prediction_row(
                 )
             signals = refined_waveform.T
             sig_names = list(lead_order)
-        return signals, sig_names, hybrid_metadata_path
+        return signals, sig_names, hybrid_metadata_path, trace_metadata_path
 
-    signals, sig_names, hybrid_metadata_path = maybe_profile_postprocess(
+    signals, sig_names, hybrid_metadata_path, trace_metadata_path = maybe_profile_postprocess(
         profiling_mode=profiling_mode,
         trace_dir=profiler_trace_dir,
         trace_name=record_id,
@@ -658,6 +726,7 @@ def process_prediction_row(
         "digitized_hea_path": str((digitized_dir / f"{record_id}.hea").resolve()),
         "signal_shape": list(signals.shape),
         "hybrid_metadata_path": hybrid_metadata_path,
+        "trace_metadata_path": trace_metadata_path,
     }
 
 
@@ -742,6 +811,9 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     digitized_dir = normalize_path(cfg.get("run_output_dir"), project_root) or (work_dir / "digitized").resolve()
     hybrid_metadata_dir = normalize_path(cfg.get("hybrid_metadata_dir"), project_root) or (work_dir / "hybrid_metadata").resolve()
     profiler_trace_dir = normalize_path(cfg.get("profiler_trace_dir"), project_root) or (work_dir / "profiler_traces").resolve()
+    trace_metadata_dir = normalize_path(cfg.get("trace_metadata_dir"), project_root) or (work_dir / "trace_metadata").resolve()
+    postprocess_mode = str(cfg.get("postprocess_mode", "viterbi_trace")).strip().lower()
+    trace_cfg = build_trace_config(cfg.get("trace"))
     hybrid_bundle = (
         load_hybrid_refiner_bundle(hybrid_refiner_checkpoint, device)
         if hybrid_refiner_checkpoint is not None
@@ -772,6 +844,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Work Dir", work_dir),
             ("Images Per Chunk", images_per_chunk),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
+            ("Postprocess Mode", postprocess_mode),
             ("Hybrid Refiner", hybrid_refiner_checkpoint or "disabled"),
         ],
     )
@@ -795,6 +868,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "model_dir": model_dir,
             "profiling_enabled": profiling_enabled,
             "profiling_mode": profiling_mode,
+            "postprocess_mode": postprocess_mode,
         },
     )
 
@@ -821,7 +895,15 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     tracker.complete_stage("preflight", result={"checks": int(len(preflight_df))})
 
     if bool(cfg.get("overwrite_run_output", True)):
-        for path in (segmentation_workspace_dir, raw_mask_dir, overlay_dir, digitized_dir, hybrid_metadata_dir, profiler_trace_dir):
+        for path in (
+            segmentation_workspace_dir,
+            raw_mask_dir,
+            overlay_dir,
+            digitized_dir,
+            hybrid_metadata_dir,
+            trace_metadata_dir,
+            profiler_trace_dir,
+        ):
             if path.exists():
                 shutil.rmtree(path)
 
@@ -844,6 +926,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     digitized_dir.mkdir(parents=True, exist_ok=True)
     if hybrid_bundle is not None:
         hybrid_metadata_dir.mkdir(parents=True, exist_ok=True)
+    if postprocess_mode == "viterbi_trace":
+        trace_metadata_dir.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
     env["nnUNet_results"] = str(model_results_dir)
@@ -936,7 +1020,10 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                     overlay_dir=overlay_dir,
                     digitized_dir=digitized_dir,
                     hybrid_metadata_dir=hybrid_metadata_dir if hybrid_bundle is not None else None,
+                    trace_metadata_dir=trace_metadata_dir if postprocess_mode == "viterbi_trace" else None,
                     hybrid_bundle=hybrid_bundle,
+                    postprocess_mode=postprocess_mode,
+                    trace_cfg=trace_cfg,
                     profiling_mode=profiling_mode,
                     profiler_trace_dir=profiler_trace_dir,
                     enable_torch_profiler=profiling_enabled and profiling_mode == "torch" and index <= int(cfg.get("torch_profiler_max_images", 4)),

@@ -42,13 +42,23 @@ def train(cfg: PresetConfig) -> None:
         enable_checkpointing=cfg.train.trainer.enable_checkpointing,
     )
     trainer.fit(model, datamodule=datamodule)
+    metrics_dir = Path(cfg.runtime.output_dir) / "metrics"
+    train_metrics_csv_path = metrics_dir / "train-metrics.csv"
+    logger_metrics_path = Path(logger.log_dir) / "metrics.csv"
+    final_epoch = max(trainer.current_epoch - 1, 0)
     _write_train_metrics_csv(
-        Path(cfg.runtime.output_dir) / "metrics" / "train-metrics.csv",
-        Path(logger.log_dir) / "metrics.csv",
+        train_metrics_csv_path,
+        logger_metrics_path,
         trainer.callback_metrics,
-        final_epoch=max(trainer.current_epoch - 1, 0),
+        final_epoch=final_epoch,
     )
-    _write_metrics(Path(cfg.runtime.output_dir) / "metrics" / "train_metrics.yaml", trainer.callback_metrics)
+    _write_metrics(metrics_dir / "train_metrics.yaml", trainer.callback_metrics)
+    _write_best_epoch_summary(
+        path=metrics_dir / "best_metrics.yaml",
+        train_metrics_csv_path=train_metrics_csv_path,
+        monitor=cfg.train.trainer.monitor,
+        mode=cfg.train.trainer.monitor_mode,
+    )
     console.print(f"[green]Training complete.[/green] Outputs: {cfg.runtime.output_dir}")
 
 
@@ -193,6 +203,27 @@ def _extract_loss_for_progress(outputs: Any) -> float | None:
     return None
 
 
+def _epoch_summary_metrics(callback_metrics: dict[str, Any]) -> list[tuple[str, Any]]:
+    items: list[tuple[str, Any]] = []
+    for key, value in callback_metrics.items():
+        if not isinstance(key, str):
+            continue
+        if not key.startswith(("train_", "val_", "test_", "train/", "val/", "test/")):
+            continue
+        python_value = _to_python(value)
+        if isinstance(python_value, (int, float)):
+            items.append((key, float(python_value)))
+    return sorted(items, key=lambda item: item[0])
+
+
+def _format_epoch_summary(epoch: int, callback_metrics: dict[str, Any]) -> str:
+    metrics = _epoch_summary_metrics(callback_metrics)
+    if not metrics:
+        return f"epoch_summary epoch={epoch} metrics=none"
+    payload = " ".join(f"{key}={value:.6f}" for key, value in metrics)
+    return f"epoch_summary epoch={epoch} {payload}"
+
+
 def _StepProgressCallback(callback_base: type[Any]) -> Any:
     class StepProgressCallback(callback_base):
         def on_fit_start(self, trainer, pl_module) -> None:
@@ -249,6 +280,7 @@ def _StepProgressCallback(callback_base: type[Any]) -> Any:
 
         def on_train_epoch_end(self, trainer, pl_module) -> None:
             console.print(f"[cyan]train_epoch_end[/cyan] epoch={trainer.current_epoch}")
+            console.print(f"[bold cyan]{_format_epoch_summary(trainer.current_epoch, trainer.callback_metrics)}[/bold cyan]")
 
     return StepProgressCallback()
 
@@ -343,6 +375,68 @@ def _write_train_metrics_csv(
         writer.writeheader()
         for row in rows:
             writer.writerow(row)
+
+
+def _write_best_epoch_summary(
+    *,
+    path: Path,
+    train_metrics_csv_path: Path,
+    monitor: str,
+    mode: str,
+) -> None:
+    best_row = _select_best_epoch_row(train_metrics_csv_path, monitor=monitor, mode=mode)
+    if best_row is None:
+        return
+    payload = {
+        "monitor": monitor,
+        "mode": mode,
+        "best_epoch": int(best_row["epoch"]),
+        "best_split": str(best_row["split"]),
+        "monitor_value": _monitor_value_from_row(best_row, monitor),
+        "metrics": {
+            key: _parse_metric_value(value)
+            for key, value in best_row.items()
+            if key not in {"epoch", "split"} and _parse_metric_value(value) is not None
+        },
+    }
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+
+def _select_best_epoch_row(train_metrics_csv_path: Path, *, monitor: str, mode: str) -> dict[str, str] | None:
+    if not train_metrics_csv_path.exists():
+        return None
+    candidates: list[dict[str, str]] = []
+    with train_metrics_csv_path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            monitor_value = _monitor_value_from_row(row, monitor)
+            if monitor_value is None:
+                continue
+            candidates.append(row)
+    if not candidates:
+        return None
+    reverse = str(mode).lower() == "max"
+    candidates.sort(
+        key=lambda row: (_monitor_value_from_row(row, monitor), -int(row["epoch"])) if reverse else (_monitor_value_from_row(row, monitor), int(row["epoch"])),
+        reverse=reverse,
+    )
+    return candidates[0]
+
+
+def _monitor_value_from_row(row: dict[str, Any], monitor: str) -> float | None:
+    split, metric_name = _monitor_parts(monitor)
+    if row.get("split") != split:
+        return None
+    value = _parse_metric_value(row.get(metric_name))
+    if not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _monitor_parts(monitor: str) -> tuple[str, str]:
+    normalized = _normalize_metric_name(str(monitor))
+    split = _metric_split(normalized)
+    return split, _metric_base_name(normalized)
 
 
 def _extract_epoch_metric_rows(logger_metrics_path: Path) -> list[dict[str, Any]]:

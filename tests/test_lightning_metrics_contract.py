@@ -6,10 +6,14 @@ from pathlib import Path
 from utils.configs import load_config
 from engines.lightning import (
     _build_train_callbacks,
+    _epoch_summary_metrics,
     _extract_epoch_metric_rows,
     _extract_loss_for_progress,
+    _format_epoch_summary,
+    _select_best_epoch_row,
     _resolve_batch_total,
     _trainer_monitor_settings,
+    _write_best_epoch_summary,
     _write_train_metrics_csv,
 )
 
@@ -92,6 +96,41 @@ def test_write_train_metrics_csv_falls_back_to_final_metrics_when_logger_output_
     ]
 
 
+def test_best_epoch_summary_uses_monitored_validation_metric(tmp_path: Path) -> None:
+    train_metrics_path = tmp_path / "train-metrics.csv"
+    train_metrics_path.write_text(
+        "\n".join(
+            [
+                "epoch,split,loss,score,sex_auroc",
+                "0,train,3.0,,",
+                "0,val,2.9,0.10,0.51",
+                "1,train,2.8,,",
+                "1,val,2.7,0.25,0.62",
+                "2,val,3.1,0.20,0.58",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    summary_path = tmp_path / "best_metrics.yaml"
+
+    best_row = _select_best_epoch_row(train_metrics_path, monitor="val/score", mode="max")
+    _write_best_epoch_summary(
+        path=summary_path,
+        train_metrics_csv_path=train_metrics_path,
+        monitor="val/score",
+        mode="max",
+    )
+
+    assert best_row == {"epoch": "1", "split": "val", "loss": "2.7", "score": "0.25", "sex_auroc": "0.62"}
+    summary = summary_path.read_text(encoding="utf-8")
+    assert "best_epoch: 1" in summary
+    assert "best_split: val" in summary
+    assert "monitor: val/score" in summary
+    assert "monitor_value: 0.25" in summary
+    assert "sex_auroc: 0.62" in summary
+
+
 def test_progress_helpers_handle_common_lightning_shapes() -> None:
     assert _resolve_batch_total(12) == 12
     assert _resolve_batch_total([3, 4]) == 7
@@ -99,6 +138,21 @@ def test_progress_helpers_handle_common_lightning_shapes() -> None:
     assert _extract_loss_for_progress(1.25) == 1.25
     assert _extract_loss_for_progress({"loss": 2.5}) == 2.5
     assert _extract_loss_for_progress({"not_loss": 1.0}) is None
+
+
+def test_epoch_summary_helpers_only_include_logged_stage_metrics() -> None:
+    callback_metrics = {
+        "train/loss": 1.25,
+        "val/score": 0.75,
+        "epoch": 3,
+        "other_metric": 9.0,
+    }
+
+    assert _epoch_summary_metrics(callback_metrics) == [
+        ("train/loss", 1.25),
+        ("val/score", 0.75),
+    ]
+    assert _format_epoch_summary(3, callback_metrics) == "epoch_summary epoch=3 train/loss=1.250000 val/score=0.750000"
 
 
 def test_trainer_monitor_settings_follow_preset() -> None:
@@ -122,7 +176,7 @@ def test_build_train_callbacks_uses_monitor_for_checkpoint_and_early_stopping() 
         early_stopping_factory=lambda **kwargs: early_stopping_calls.append(kwargs) or ("early_stopping", kwargs),
     )
 
-    assert len(callbacks) == 3
+    assert len(callbacks) == 2
     assert checkpoint_calls == [
         {
             "dirpath": Path(cfg.runtime.output_dir) / "checkpoints",
@@ -133,11 +187,4 @@ def test_build_train_callbacks_uses_monitor_for_checkpoint_and_early_stopping() 
             "save_last": True,
         }
     ]
-    assert early_stopping_calls == [
-        {
-            "monitor": "val/score",
-            "mode": "max",
-            "patience": 5,
-            "min_delta": 0.002,
-        }
-    ]
+    assert early_stopping_calls == []
