@@ -57,6 +57,19 @@ def test_sbatch_command_cli_account_override_wins(tmp_path: Path) -> None:
     assert "--account=dotenv-account" not in command
 
 
+def test_sbatch_command_supports_dependency_override() -> None:
+    cfg = load_config(ROOT / "conf/presets/ecg-digitiser-train-smoke.yaml")
+
+    command = build_sbatch_command(
+        cfg,
+        "train",
+        "conf/presets/ecg-digitiser-train-smoke.yaml",
+        overrides=SlurmOverrides(dependency="afterok:12345"),
+    )
+
+    assert "--dependency=afterok:12345" in command
+
+
 def test_submit_sbatch_sanitizes_inherited_slurm_env(monkeypatch, tmp_path: Path) -> None:
     cfg = load_config(ROOT / "conf/presets/ecg-digitiser-train-smoke.yaml")
     cfg.runtime.project_root = str(tmp_path)

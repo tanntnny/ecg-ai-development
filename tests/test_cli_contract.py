@@ -50,6 +50,21 @@ def test_submit_dry_run_uses_reusable_slurm_runner() -> None:
     assert "ML_USE_SRUN=0" in result.stdout
 
 
+def test_submit_dry_run_supports_dependency_option() -> None:
+    result = run_cli(
+        "submit",
+        "train",
+        "--preset",
+        "conf/presets/ecg-digitiser-train-smoke.yaml",
+        "--dependency",
+        "afterok:12345",
+        "--dry-run",
+    )
+
+    assert result.returncode == 0
+    assert "--dependency=afterok:12345" in result.stdout
+
+
 def test_submit_rejects_unsupported_stage() -> None:
     result = run_cli(
         "submit",

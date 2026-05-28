@@ -176,6 +176,13 @@ def submit(
     constraint: Annotated[
         str | None, typer.Option("--constraint", help="Override Slurm node constraint.")
     ] = None,
+    dependency: Annotated[
+        str | None,
+        typer.Option(
+            "--dependency",
+            help="Raw sbatch dependency string, e.g. afterok:12345 or afterok:12345:12346.",
+        ),
+    ] = None,
     job_name: Annotated[str | None, typer.Option("--job-name", help="Override Slurm job name.")] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Print the sbatch command without submitting.")
@@ -199,6 +206,7 @@ def submit(
                 cpus_per_task=cpus_per_task,
                 mem=mem,
                 constraint=constraint,
+                dependency=dependency,
                 job_name=job_name,
             ),
             dry_run=dry_run,

@@ -29,6 +29,7 @@ class SlurmOverrides:
     mem: str | None = None
     constraint: str | None = None
     job_name: str | None = None
+    dependency: str | None = None
 
 
 @dataclass
@@ -79,6 +80,7 @@ def build_sbatch_command(
     _append_option(cmd, "cpus-per-task", _first(overrides.cpus_per_task, cfg.slurm.cpus_per_task))
     _append_option(cmd, "mem", _first(overrides.mem, cfg.slurm.mem))
     _append_option(cmd, "constraint", _first(overrides.constraint, cfg.slurm.constraint))
+    _append_option(cmd, "dependency", overrides.dependency)
     _append_option(cmd, "output", cfg.slurm.output)
     _append_option(cmd, "error", cfg.slurm.error)
     cmd.append("--export=ALL," + ",".join(f"{key}={value}" for key, value in export_values.items()))
