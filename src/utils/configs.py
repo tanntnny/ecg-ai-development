@@ -98,6 +98,10 @@ class TrainerConfig:
     precision: Any = "32-true"
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
     log_every_n_steps: int = 10
+    monitor: str = "val/loss"
+    monitor_mode: str = "min"
+    early_stopping_patience: int | None = None
+    early_stopping_min_delta: float = 0.0
     enable_checkpointing: bool = True
     fast_dev_run: bool = False
 

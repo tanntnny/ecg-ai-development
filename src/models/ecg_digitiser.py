@@ -10,6 +10,17 @@ from utils.configs import PresetConfig
 
 
 def build_model(cfg: PresetConfig):
+    """Build the ECG digitiser segmentation model.
+
+    Description:
+        U-Net style 2D segmentation model for raster ECG images.
+
+    Input:
+        image: `(batch, in_channels=1, height, width)`
+
+    Output:
+        logits: `(batch, num_classes, height, width)`
+    """
     params = cfg.model.params
     net = EcgDigitiserUNet(
         in_channels=int(params.get("in_channels", 1)),

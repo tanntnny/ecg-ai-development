@@ -4,6 +4,17 @@ from utils.configs import PresetConfig
 
 
 def build_model(cfg: PresetConfig):
+    """Build the simple MNIST CNN classifier.
+
+    Description:
+        Two-convolution baseline for MNIST classification.
+
+    Input:
+        image: `(batch, 1, 28, 28)`
+
+    Output:
+        logits: `(batch, num_classes)`
+    """
     import lightning as L
     import torch
     from torch import nn
@@ -13,6 +24,8 @@ def build_model(cfg: PresetConfig):
     hidden_channels = cfg.model.hidden_channels or [16, 32]
 
     class MNISTCNN(L.LightningModule):
+        """Simple convolutional image classifier for MNIST-sized inputs."""
+
         def __init__(self) -> None:
             super().__init__()
             self.save_hyperparameters(
@@ -35,6 +48,7 @@ def build_model(cfg: PresetConfig):
             self.test_f1 = MulticlassF1Score(num_classes=cfg.model.num_classes, average="macro")
 
         def forward(self, x):
+            """Map MNIST images from `(batch, 1, 28, 28)` to logits `(batch, num_classes)`."""
             x = self.pool(F.relu(self.conv1(x)))
             x = self.pool(F.relu(self.conv2(x)))
             x = torch.flatten(x, 1)

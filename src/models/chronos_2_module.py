@@ -17,12 +17,18 @@ from sklearn.metrics import r2_score
 
 class Chronos2LitModule(LightningModule):
     """
-    LightningModule for fine-tuning HuBERT-ECG on age / sex / cv_risk prediction.
+    LightningModule for fine-tuning Chronos-2 on age / sex / cv_risk prediction.
     
     Supports three targets:
       - "age"       → regression
       - "sex"       → binary classification
       - "cv_risk"   → regression
+
+    Input:
+      - signal batch `(batch, leads, time)` or `(batch, time)`
+
+    Output:
+      - scalar prediction `(batch,)`
     """
 
     def __init__(
@@ -115,10 +121,7 @@ class Chronos2LitModule(LightningModule):
         self.val_best = MaxMetric()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        x: (batch, leads=12, time) or (batch, time)
-        Output: (batch,) — logits (sex) or prediction (regression)
-        """
+        """Map ECG signals `(batch, leads, time)` or `(batch, time)` to scalar outputs `(batch,)`."""
         encoder_outputs = self.pipeline.embed(x.detach().cpu(), batch_size=self.hparams.batch_size)[0] # (B, C, T) -> (B, C, P, H)
         embeddings = torch.stack(encoder_outputs, dim=0).to(self.device)
         

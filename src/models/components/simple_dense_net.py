@@ -3,7 +3,14 @@ from torch import nn
 
 
 class SimpleDenseNet(nn.Module):
-    """A simple fully-connected neural net for computing predictions."""
+    """A simple fully-connected image classifier.
+
+    Input:
+        `x`: `(batch, channels, width, height)`
+
+    Output:
+        logits: `(batch, output_size)`
+    """
 
     def __init__(
         self,
@@ -39,8 +46,8 @@ class SimpleDenseNet(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Perform a single forward pass through the network.
 
-        :param x: The input tensor.
-        :return: A tensor of predictions.
+        :param x: Image tensor with shape `(batch, channels, width, height)`.
+        :return: Logits tensor with shape `(batch, output_size)`.
         """
         batch_size, channels, width, height = x.size()
 

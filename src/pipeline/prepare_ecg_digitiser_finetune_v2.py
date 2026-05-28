@@ -161,7 +161,14 @@ def build_split_assignments(
     return assignments
 
 
-def _draw_dense_polyline(mask: np.ndarray, points: np.ndarray, label_value: int) -> None:
+def _draw_dense_polyline(
+    mask: np.ndarray,
+    points: np.ndarray,
+    label_value: int,
+    *,
+    line_thickness: int,
+    point_radius: int,
+) -> None:
     if points.size == 0:
         return
     finite = np.isfinite(points[:, 0]) & np.isfinite(points[:, 1])
@@ -173,11 +180,11 @@ def _draw_dense_polyline(mask: np.ndarray, points: np.ndarray, label_value: int)
     pts[:, 0] = np.clip(pts[:, 0], 0, mask.shape[1] - 1)
     pts[:, 1] = np.clip(pts[:, 1], 0, mask.shape[0] - 1)
     if pts.shape[0] == 1:
-        mask[pts[0, 1], pts[0, 0]] = label_value
+        cv2.circle(mask, (int(pts[0, 0]), int(pts[0, 1])), int(point_radius), int(label_value), -1, cv2.LINE_8)
         return
-    cv2.polylines(mask, [pts.reshape(-1, 1, 2)], False, int(label_value), 1, cv2.LINE_8)
+    cv2.polylines(mask, [pts.reshape(-1, 1, 2)], False, int(label_value), int(line_thickness), cv2.LINE_8)
     for point in pts[:: max(int(math.ceil(pts.shape[0] / 1200.0)), 1)]:
-        cv2.circle(mask, (int(point[0]), int(point[1])), 1, int(label_value), -1, cv2.LINE_8)
+        cv2.circle(mask, (int(point[0]), int(point[1])), int(point_radius), int(label_value), -1, cv2.LINE_8)
 
 
 def _count_nonempty_leads(points_by_lead: dict[str, np.ndarray]) -> int:
@@ -191,14 +198,30 @@ def _count_nonempty_leads(points_by_lead: dict[str, np.ndarray]) -> int:
     return count
 
 
-def rasterize_multilabel_mask(points_by_lead: dict[str, np.ndarray], *, shape: tuple[int, int]) -> np.ndarray:
+def rasterize_multilabel_mask(
+    points_by_lead: dict[str, np.ndarray],
+    *,
+    shape: tuple[int, int],
+    line_thickness: int = 1,
+    point_radius: int = 1,
+) -> np.ndarray:
     height, width = shape
     if height <= 0 or width <= 0:
         raise ValueError(f"Invalid mask shape: {(height, width)}")
+    if line_thickness <= 0:
+        raise ValueError(f"line_thickness must be positive, got {line_thickness}.")
+    if point_radius < 0:
+        raise ValueError(f"point_radius must be non-negative, got {point_radius}.")
     mask = np.zeros((height, width), dtype=np.uint8)
     for lead in EXPECTED_LEADS:
         label_value = LEAD_LABEL_MAPPING[lead]
-        _draw_dense_polyline(mask, np.asarray(points_by_lead.get(lead, np.zeros((0, 2), dtype=np.float32))), label_value)
+        _draw_dense_polyline(
+            mask,
+            np.asarray(points_by_lead.get(lead, np.zeros((0, 2), dtype=np.float32))),
+            label_value,
+            line_thickness=line_thickness,
+            point_radius=point_radius,
+        )
     return mask
 
 
@@ -344,6 +367,8 @@ def run(cfg: Any) -> None:
     dataset_output_dir.mkdir(parents=True, exist_ok=True)
     fallback_prefix_match = bool(_resolve_cfg_value(pipeline_cfg, "fallback_prefix_match", True))
     split_seed = int(_resolve_cfg_value(pipeline_cfg, "split_seed", 42))
+    mask_line_thickness = int(_resolve_cfg_value(pipeline_cfg, "mask_line_thickness", 1))
+    mask_point_radius = int(_resolve_cfg_value(pipeline_cfg, "mask_point_radius", 1))
     max_cases_raw = _resolve_cfg_value(pipeline_cfg, "max_cases", None)
     max_cases = None if max_cases_raw in (None, "", -1, "-1") else int(max_cases_raw)
     dataset_name = str(_resolve_cfg_value(pipeline_cfg, "dataset_name", DEFAULT_DATASET_NAME))
@@ -377,6 +402,8 @@ def run(cfg: Any) -> None:
             ("Work Dir", work_dir),
             ("Dataset ID", dataset_id),
             ("Split Seed", split_seed),
+            ("Mask Line Thickness", mask_line_thickness),
+            ("Mask Point Radius", mask_point_radius),
             ("Target Metadata CSV", target_metadata_csv or "disabled"),
             ("Image Count", source_summary["image_count"]),
             ("Selected Cases", len(image_files)),
@@ -395,6 +422,8 @@ def run(cfg: Any) -> None:
             "dataset_output_dir": str(dataset_output_dir),
             "extract_preset_path": str(extract_preset_path),
             "split_seed": split_seed,
+            "mask_line_thickness": mask_line_thickness,
+            "mask_point_radius": mask_point_radius,
             "target_metadata_csv": str(target_metadata_csv) if target_metadata_csv is not None else None,
         },
     )
@@ -557,6 +586,8 @@ def run(cfg: Any) -> None:
             mask = rasterize_multilabel_mask(
                 {lead: np.asarray(item["points"].get(lead, np.zeros((0, 2), dtype=np.float32))) for lead in EXPECTED_LEADS},
                 shape=(int(item["image"].shape[0]), int(item["image"].shape[1])),
+                line_thickness=mask_line_thickness,
+                point_radius=mask_point_radius,
             )
             Image.fromarray(np.asarray(item["image"], dtype=np.uint8), mode="L").save(image_path)
             Image.fromarray(mask, mode="L").save(label_path)

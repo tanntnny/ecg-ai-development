@@ -6,6 +6,18 @@ from utils.configs import PresetConfig
 
 
 def build_model(cfg: PresetConfig):
+    """Build the Chronos-2 downstream prediction model.
+
+    Description:
+        Uses Chronos-2 embeddings and a lightweight prediction head for age, sex, or
+        CV-risk prediction from ECG lead sequences.
+
+    Input:
+        signal: `(batch, leads, time)` or `(batch, time)` depending on the datamodule.
+
+    Output:
+        prediction: `(batch,)`
+    """
     import torch
     from chronos import Chronos2Pipeline
 

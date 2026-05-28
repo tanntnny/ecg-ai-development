@@ -37,6 +37,12 @@ class MNISTLitModule(LightningModule):
 
     Docs:
         https://lightning.ai/docs/pytorch/latest/common/lightning_module.html
+
+    Input:
+        image batch `(batch, 1, 28, 28)`
+
+    Output:
+        class logits `(batch, 10)`
     """
 
     def __init__(
@@ -79,8 +85,8 @@ class MNISTLitModule(LightningModule):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Perform a forward pass through the model `self.net`.
 
-        :param x: A tensor of images.
-        :return: A tensor of logits.
+        :param x: Image tensor with shape `(batch, 1, 28, 28)`.
+        :return: Logits tensor with shape `(batch, 10)`.
         """
         return self.net(x)
 

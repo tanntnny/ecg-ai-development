@@ -6,6 +6,17 @@ from utils.configs import PresetConfig
 
 
 def build_model(cfg: PresetConfig):
+    """Build the HuBERT-ECG downstream prediction model.
+
+    Description:
+        Fine-tunes a pretrained HuBERT-ECG backbone for age, sex, or CV-risk prediction.
+
+    Input:
+        signal: `(batch, leads, time)` or `(batch, time)` depending on the datamodule.
+
+    Output:
+        prediction: `(batch,)`
+    """
     import torch
     from transformers import AutoModel
 

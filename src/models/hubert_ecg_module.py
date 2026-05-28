@@ -23,6 +23,12 @@ class HubertEcgLitModule(LightningModule):
       - "age"       → regression
       - "sex"       → binary classification
       - "cv_risk"   → regression
+
+    Input:
+      - signal batch `(batch, leads, time)` or `(batch, time)`
+
+    Output:
+      - scalar prediction `(batch,)`
     """
 
     def __init__(
@@ -115,10 +121,7 @@ class HubertEcgLitModule(LightningModule):
         self.val_best = MaxMetric()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        x: (batch, leads=12, time) or (batch, time)
-        Output: (batch,) — logits (sex) or prediction (regression)
-        """
+        """Map ECG signals `(batch, leads, time)` or `(batch, time)` to scalar outputs `(batch,)`."""
         # If multi-lead input → simple average across leads (you can improve this later)
         # (B, C=12, T) → [B, T*12]
         x = x.reshape(x.shape[0], -1)

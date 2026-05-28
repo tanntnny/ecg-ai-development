@@ -8,7 +8,13 @@ from PIL import Image
 import torch
 
 from data.ecg_digitiser import EcgDigitiserSupervisedDataset
-from models.ecg_digitiser_module import EcgDigitiserRiskNet, EcgDigitiserUNet
+from models.ecg_digitiser_module import (
+    EcgDigitiserRiskNet,
+    EcgDigitiserUNet,
+    _compose_validation_score,
+    _foreground_dice_from_masks,
+    _foreground_dice_loss_from_logits,
+)
 
 
 def test_supervised_digitiser_dataset_returns_multitask_targets(tmp_path) -> None:
@@ -70,6 +76,7 @@ def test_risk_net_produces_segmentation_and_target_outputs() -> None:
         segmentation_net=segmentation_net,
         num_classes=13,
         probability_encoder_channels=(8, 16),
+        fusion_hidden_dim=24,
         head_hidden_dim=16,
         dropout=0.0,
     )
@@ -81,3 +88,32 @@ def test_risk_net_produces_segmentation_and_target_outputs() -> None:
     assert outputs["age"].shape == (2,)
     assert outputs["sex"].shape == (2,)
     assert outputs["cv_risk"].shape == (2,)
+
+
+def test_foreground_dice_helpers_behave_on_simple_masks() -> None:
+    pred = torch.tensor([[[0, 1], [0, 1]]], dtype=torch.long)
+    target = torch.tensor([[[0, 1], [0, 0]]], dtype=torch.long)
+    logits = torch.tensor(
+        [[
+            [[4.0, 0.1], [4.0, 0.1]],
+            [[0.1, 4.0], [0.1, 4.0]],
+        ]],
+        dtype=torch.float32,
+    )
+
+    dice = _foreground_dice_from_masks(pred, target)
+    loss = _foreground_dice_loss_from_logits(logits, target)
+
+    assert torch.isclose(dice, torch.tensor(2.0 / 3.0))
+    assert 0.0 <= float(loss) <= 1.0
+
+
+def test_validation_score_clamps_r2_components() -> None:
+    score = _compose_validation_score(
+        fg_dice=0.5,
+        sex_auroc=0.7,
+        age_r2=4.0,
+        cv_risk_r2=-2.0,
+    )
+
+    assert score == 0.4 * 0.5 + 0.2 * 0.7 + 0.2 * 1.0 + 0.2 * -1.0

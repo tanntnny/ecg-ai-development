@@ -22,24 +22,22 @@ def train(cfg: PresetConfig) -> None:
     seed_everything(cfg.runtime.seed)
 
     import lightning as L
-    from lightning.pytorch.callbacks import Callback, ModelCheckpoint
+    from lightning.pytorch.callbacks import Callback, EarlyStopping, ModelCheckpoint
     from lightning.pytorch.loggers import CSVLogger
 
     datamodule = _build_datamodule(cfg)
     model = _build_model(cfg)
-    checkpoint_callback = ModelCheckpoint(
-        dirpath=Path(cfg.runtime.output_dir) / "checkpoints",
-        filename="best",
-        monitor="val_loss",
-        mode="min",
-        save_top_k=1,
-        save_last=True,
-    )
     logger = CSVLogger(save_dir=Path(cfg.runtime.output_dir) / "logs", name="csv")
+    callbacks = _build_train_callbacks(
+        cfg,
+        callback_base=Callback,
+        checkpoint_factory=ModelCheckpoint,
+        early_stopping_factory=EarlyStopping,
+    )
     trainer = _build_trainer(
         cfg,
         L,
-        callbacks=[checkpoint_callback, _StepProgressCallback(Callback)],
+        callbacks=callbacks,
         logger=logger,
         enable_checkpointing=cfg.train.trainer.enable_checkpointing,
     )
@@ -132,6 +130,47 @@ def _build_trainer(
         fast_dev_run=trainer_cfg.fast_dev_run,
         default_root_dir=cfg.runtime.output_dir,
     )
+
+
+def _build_train_callbacks(
+    cfg: PresetConfig,
+    *,
+    callback_base: type[Any],
+    checkpoint_factory: Any,
+    early_stopping_factory: Any,
+) -> list[Any]:
+    trainer_cfg = cfg.train.trainer
+    callbacks: list[Any] = [_StepProgressCallback(callback_base)]
+    monitor_settings = _trainer_monitor_settings(cfg)
+    if trainer_cfg.enable_checkpointing:
+        callbacks.append(
+            checkpoint_factory(
+                dirpath=Path(cfg.runtime.output_dir) / "checkpoints",
+                filename="best",
+                monitor=monitor_settings["monitor"],
+                mode=monitor_settings["mode"],
+                save_top_k=1,
+                save_last=True,
+            )
+        )
+    if trainer_cfg.early_stopping_patience is not None:
+        callbacks.append(
+            early_stopping_factory(
+                monitor=monitor_settings["monitor"],
+                mode=monitor_settings["mode"],
+                patience=int(trainer_cfg.early_stopping_patience),
+                min_delta=float(trainer_cfg.early_stopping_min_delta),
+            )
+        )
+    return callbacks
+
+
+def _trainer_monitor_settings(cfg: PresetConfig) -> dict[str, Any]:
+    trainer_cfg = cfg.train.trainer
+    return {
+        "monitor": str(trainer_cfg.monitor),
+        "mode": str(trainer_cfg.monitor_mode),
+    }
 
 
 def _resolve_batch_total(value: Any) -> int | None:

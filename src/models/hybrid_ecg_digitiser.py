@@ -6,6 +6,21 @@ from utils.configs import PresetConfig
 
 
 def build_model(cfg: PresetConfig):
+    """Build the hybrid ECG waveform refiner.
+
+    Description:
+        Temporal refinement model that denoises provisional ECG waveforms and predicts
+        per-lead confidence values.
+
+    Input:
+        provisional_waveform: `(batch, num_leads, samples)`
+        provisional_visibility: `(batch, num_leads, samples)`
+
+    Output:
+        tuple of:
+        - refined_waveform: `(batch, num_leads, samples)`
+        - confidence: `(batch, num_leads)`
+    """
     import torch
 
     from .hybrid_ecg_digitiser_module import (

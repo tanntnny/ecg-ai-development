@@ -3,10 +3,13 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from utils.configs import load_config
 from engines.lightning import (
+    _build_train_callbacks,
     _extract_epoch_metric_rows,
     _extract_loss_for_progress,
     _resolve_batch_total,
+    _trainer_monitor_settings,
     _write_train_metrics_csv,
 )
 
@@ -96,3 +99,45 @@ def test_progress_helpers_handle_common_lightning_shapes() -> None:
     assert _extract_loss_for_progress(1.25) == 1.25
     assert _extract_loss_for_progress({"loss": 2.5}) == 2.5
     assert _extract_loss_for_progress({"not_loss": 1.0}) is None
+
+
+def test_trainer_monitor_settings_follow_preset() -> None:
+    cfg = load_config(Path("conf/presets/ecg-digitiser-risk-train.yaml"))
+
+    assert _trainer_monitor_settings(cfg) == {
+        "monitor": "val/score",
+        "mode": "max",
+    }
+
+
+def test_build_train_callbacks_uses_monitor_for_checkpoint_and_early_stopping() -> None:
+    cfg = load_config(Path("conf/presets/ecg-digitiser-risk-train.yaml"))
+    checkpoint_calls: list[dict[str, object]] = []
+    early_stopping_calls: list[dict[str, object]] = []
+
+    callbacks = _build_train_callbacks(
+        cfg,
+        callback_base=object,
+        checkpoint_factory=lambda **kwargs: checkpoint_calls.append(kwargs) or ("checkpoint", kwargs),
+        early_stopping_factory=lambda **kwargs: early_stopping_calls.append(kwargs) or ("early_stopping", kwargs),
+    )
+
+    assert len(callbacks) == 3
+    assert checkpoint_calls == [
+        {
+            "dirpath": Path(cfg.runtime.output_dir) / "checkpoints",
+            "filename": "best",
+            "monitor": "val/score",
+            "mode": "max",
+            "save_top_k": 1,
+            "save_last": True,
+        }
+    ]
+    assert early_stopping_calls == [
+        {
+            "monitor": "val/score",
+            "mode": "max",
+            "patience": 5,
+            "min_delta": 0.002,
+        }
+    ]

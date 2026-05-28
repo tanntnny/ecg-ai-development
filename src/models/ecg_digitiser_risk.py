@@ -35,6 +35,23 @@ def _load_target_stats(cfg: PresetConfig) -> dict[str, float]:
 
 
 def build_model(cfg: PresetConfig):
+    """Build the multitask ECG digitiser risk model.
+
+    Description:
+        Shared ECG image encoder and segmentation backbone with prediction heads for
+        segmentation, age, sex, and CV risk.
+
+    Input:
+        image: `(batch, in_channels=1, height, width)`
+
+    Output:
+        dict with:
+        - `segmentation_logits`: `(batch, num_classes, height, width)`
+        - `segmentation_probabilities`: `(batch, num_classes, height, width)`
+        - `age`: `(batch,)`
+        - `sex`: `(batch,)`
+        - `cv_risk`: `(batch,)`
+    """
     params = cfg.model.params
     num_classes = int(params.get("num_classes", cfg.model.num_classes))
     segmentation_net = EcgDigitiserUNet(
@@ -52,6 +69,7 @@ def build_model(cfg: PresetConfig):
         segmentation_net=segmentation_net,
         num_classes=num_classes,
         probability_encoder_channels=tuple(int(value) for value in params.get("probability_encoder_channels", [32, 64, 128])),
+        fusion_hidden_dim=int(params.get("fusion_hidden_dim", 256)),
         head_hidden_dim=int(params.get("head_hidden_dim", 128)),
         dropout=float(params.get("dropout", cfg.model.dropout)),
     )
@@ -75,4 +93,9 @@ def build_model(cfg: PresetConfig):
         cv_risk_mean=target_stats["cv_risk_mean"],
         cv_risk_std=target_stats["cv_risk_std"],
         compile=bool(params.get("compile", False)),
+        segmentation_ce_weight=float(params.get("segmentation_ce_weight", 0.5)),
+        segmentation_dice_weight=float(params.get("segmentation_dice_weight", 0.5)),
+        fusion_hidden_dim=int(params.get("fusion_hidden_dim", 256)),
+        backbone_freeze_epochs=int(params.get("backbone_freeze_epochs", 5)),
+        backbone_lr_scale=float(params.get("backbone_lr_scale", 0.1)),
     )

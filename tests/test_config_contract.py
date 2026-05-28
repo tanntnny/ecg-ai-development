@@ -61,6 +61,17 @@ def test_risk_train_preset_wires_supervised_manifest_and_stats() -> None:
     assert cfg.data.params["supervised_manifest_csv"] == "outputs/ecg-digitiser-risk-train/supervised_manifest.csv"
     assert cfg.data.params["target_stats_json"] == "outputs/ecg-digitiser-risk-train/target_stats.json"
     assert cfg.prepare.params["target_metadata_csv"] == "data/extracted-ecg-v2/preprocessed/data_config.csv"
+    assert cfg.prepare.params["mask_line_thickness"] == 3
+    assert cfg.prepare.params["mask_point_radius"] == 2
+    assert cfg.train.trainer.monitor == "val/score"
+    assert cfg.train.trainer.monitor_mode == "max"
+    assert cfg.train.trainer.early_stopping_patience == 5
+    assert cfg.train.trainer.early_stopping_min_delta == pytest.approx(0.002)
+    assert cfg.model.params["fusion_hidden_dim"] == 256
+    assert cfg.model.params["segmentation_ce_weight"] == pytest.approx(0.5)
+    assert cfg.model.params["segmentation_dice_weight"] == pytest.approx(0.5)
+    assert cfg.model.params["backbone_freeze_epochs"] == 5
+    assert cfg.model.params["backbone_lr_scale"] == pytest.approx(0.1)
 
 
 def test_task_field_is_rejected(tmp_path: Path) -> None:

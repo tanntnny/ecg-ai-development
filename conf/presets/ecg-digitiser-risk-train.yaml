@@ -17,11 +17,16 @@ model:
     num_classes: 13
     encoder_channels: [32, 64, 128, 256]
     probability_encoder_channels: [32, 64, 128]
+    fusion_hidden_dim: 256
     head_hidden_dim: 128
     segmentation_loss_weight: 1.0
+    segmentation_ce_weight: 0.5
+    segmentation_dice_weight: 0.5
     age_loss_weight: 1.0
     sex_loss_weight: 1.0
     cv_risk_loss_weight: 1.0
+    backbone_freeze_epochs: 5
+    backbone_lr_scale: 0.1
     pretrained_checkpoint: outputs/ecg-digitiser-train-tiny/checkpoints/best.ckpt
 download:
   enabled: false
@@ -38,6 +43,8 @@ prepare:
     dataset_id: 501
     dataset_name: Dataset501_ExtractedECGV2
     split_seed: 42
+    mask_line_thickness: 3
+    mask_point_radius: 2
     fallback_prefix_match: true
 train:
   enabled: true
@@ -46,6 +53,10 @@ train:
     accelerator: auto
     devices: auto
     precision: 32-true
+    monitor: val/score
+    monitor_mode: max
+    early_stopping_patience: 5
+    early_stopping_min_delta: 0.002
     strategy:
       name: auto
 eval:

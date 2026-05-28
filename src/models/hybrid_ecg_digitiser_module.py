@@ -10,6 +10,8 @@ from torchmetrics import MeanMetric
 
 
 class ResidualTemporalBlock(nn.Module):
+    """Residual 1D convolution block that preserves `(batch, channels, samples)`."""
+
     def __init__(self, channels: int, dilation: int) -> None:
         super().__init__()
         padding = dilation
@@ -26,10 +28,23 @@ class ResidualTemporalBlock(nn.Module):
         self.activation = nn.SiLU()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Map `(batch, channels, samples)` to `(batch, channels, samples)`."""
         return self.activation(x + self.net(x))
 
 
 class HybridWaveformRefiner(nn.Module):
+    """Refine provisional ECG waveforms with temporal convolutions.
+
+    Input:
+        `provisional_waveform`: `(batch, num_leads, samples)`
+        `provisional_visibility`: `(batch, num_leads, samples)`
+
+    Output:
+        tuple of:
+        - refined waveform `(batch, num_leads, samples)`
+        - per-lead confidence `(batch, num_leads)`
+    """
+
     def __init__(
         self,
         *,
@@ -63,6 +78,7 @@ class HybridWaveformRefiner(nn.Module):
         provisional_waveform: torch.Tensor,
         provisional_visibility: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Refine waveforms from `(batch, leads, samples)` inputs."""
         features = torch.cat([provisional_waveform, provisional_visibility], dim=1)
         encoded = self.blocks(self.stem(features))
         delta = self.delta_head(encoded)
@@ -72,6 +88,17 @@ class HybridWaveformRefiner(nn.Module):
 
 
 class HybridEcgDigitiserLitModule(LightningModule):
+    """Lightning wrapper for the hybrid ECG waveform refiner.
+
+    Input:
+        batch dict with waveform and visibility tensors shaped `(batch, num_leads, samples)`.
+
+    Output:
+        training/validation/test loss scalars, or prediction dict containing:
+        - `refined_waveform`: `(batch, num_leads, samples)`
+        - `confidence`: `(batch, num_leads)`
+    """
+
     def __init__(
         self,
         *,
@@ -98,6 +125,7 @@ class HybridEcgDigitiserLitModule(LightningModule):
         provisional_waveform: torch.Tensor,
         provisional_visibility: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Map waveform inputs `(batch, leads, samples)` to refined waveform and confidence."""
         return self.net(
             provisional_waveform=provisional_waveform,
             provisional_visibility=provisional_visibility,
