@@ -3,7 +3,12 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from engines.lightning import _extract_epoch_metric_rows, _write_train_metrics_csv
+from engines.lightning import (
+    _extract_epoch_metric_rows,
+    _extract_loss_for_progress,
+    _resolve_batch_total,
+    _write_train_metrics_csv,
+)
 
 
 def test_extract_epoch_metric_rows_merges_sparse_logger_rows_by_epoch(tmp_path: Path) -> None:
@@ -30,7 +35,7 @@ def test_extract_epoch_metric_rows_merges_sparse_logger_rows_by_epoch(tmp_path: 
     ]
 
 
-def test_write_train_metrics_csv_writes_long_epoch_metric_rows(tmp_path: Path) -> None:
+def test_write_train_metrics_csv_writes_epoch_split_rows(tmp_path: Path) -> None:
     logger_metrics_path = tmp_path / "metrics.csv"
     logger_metrics_path.write_text(
         "\n".join(
@@ -58,14 +63,10 @@ def test_write_train_metrics_csv_writes_long_epoch_metric_rows(tmp_path: Path) -
         rows = list(csv.DictReader(handle))
 
     assert rows == [
-        {"epoch": "0", "split": "train", "metric": "acc", "value": "0.3"},
-        {"epoch": "0", "split": "train", "metric": "loss", "value": "1.2"},
-        {"epoch": "0", "split": "val", "metric": "acc", "value": "0.2"},
-        {"epoch": "0", "split": "val", "metric": "loss", "value": "1.5"},
-        {"epoch": "1", "split": "train", "metric": "acc", "value": "0.4"},
-        {"epoch": "1", "split": "train", "metric": "loss", "value": "0.9"},
-        {"epoch": "1", "split": "val", "metric": "acc", "value": "0.5"},
-        {"epoch": "1", "split": "val", "metric": "loss", "value": "1.1"},
+        {"epoch": "0", "split": "train", "acc": "0.3", "loss": "1.2"},
+        {"epoch": "0", "split": "val", "acc": "0.2", "loss": "1.5"},
+        {"epoch": "1", "split": "train", "acc": "0.4", "loss": "0.9"},
+        {"epoch": "1", "split": "val", "acc": "0.5", "loss": "1.1"},
     ]
 
 
@@ -83,6 +84,15 @@ def test_write_train_metrics_csv_falls_back_to_final_metrics_when_logger_output_
         rows = list(csv.DictReader(handle))
 
     assert rows == [
-        {"epoch": "3", "split": "train", "metric": "loss", "value": "0.8"},
-        {"epoch": "3", "split": "val", "metric": "loss", "value": "0.6"},
+        {"epoch": "3", "split": "train", "loss": "0.8"},
+        {"epoch": "3", "split": "val", "loss": "0.6"},
     ]
+
+
+def test_progress_helpers_handle_common_lightning_shapes() -> None:
+    assert _resolve_batch_total(12) == 12
+    assert _resolve_batch_total([3, 4]) == 7
+    assert _resolve_batch_total("unknown") is None
+    assert _extract_loss_for_progress(1.25) == 1.25
+    assert _extract_loss_for_progress({"loss": 2.5}) == 2.5
+    assert _extract_loss_for_progress({"not_loss": 1.0}) is None

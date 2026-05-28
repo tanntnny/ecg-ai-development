@@ -22,7 +22,7 @@ def train(cfg: PresetConfig) -> None:
     seed_everything(cfg.runtime.seed)
 
     import lightning as L
-    from lightning.pytorch.callbacks import ModelCheckpoint
+    from lightning.pytorch.callbacks import Callback, ModelCheckpoint
     from lightning.pytorch.loggers import CSVLogger
 
     datamodule = _build_datamodule(cfg)
@@ -39,7 +39,7 @@ def train(cfg: PresetConfig) -> None:
     trainer = _build_trainer(
         cfg,
         L,
-        callbacks=[checkpoint_callback],
+        callbacks=[checkpoint_callback, _StepProgressCallback(Callback)],
         logger=logger,
         enable_checkpointing=cfg.train.trainer.enable_checkpointing,
     )
@@ -134,6 +134,86 @@ def _build_trainer(
     )
 
 
+def _resolve_batch_total(value: Any) -> int | None:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, list) and value and all(isinstance(item, int) for item in value):
+        return sum(value)
+    return None
+
+
+def _extract_loss_for_progress(outputs: Any) -> float | None:
+    if outputs is None:
+        return None
+    if isinstance(outputs, dict):
+        candidate = outputs.get("loss")
+        return _extract_loss_for_progress(candidate)
+    value = _to_python(outputs)
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
+
+
+def _StepProgressCallback(callback_base: type[Any]) -> Any:
+    class StepProgressCallback(callback_base):
+        def on_fit_start(self, trainer, pl_module) -> None:
+            train_batches = _resolve_batch_total(trainer.num_training_batches)
+            val_batches = _resolve_batch_total(trainer.num_val_batches)
+            console.print(
+                "[cyan]fit_start[/cyan] "
+                f"epochs={trainer.max_epochs} "
+                f"train_batches={train_batches if train_batches is not None else '?'} "
+                f"val_batches={val_batches if val_batches is not None else '?'}"
+            )
+
+        def on_train_epoch_start(self, trainer, pl_module) -> None:
+            total = _resolve_batch_total(trainer.num_training_batches)
+            console.print(
+                "[cyan]train_epoch_start[/cyan] "
+                f"epoch={trainer.current_epoch} "
+                f"batches={total if total is not None else '?'}"
+            )
+
+        def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx) -> None:
+            loss = _extract_loss_for_progress(outputs)
+            total = _resolve_batch_total(trainer.num_training_batches)
+            loss_text = f" loss={loss:.6f}" if loss is not None else ""
+            console.print(
+                "[cyan]train_step[/cyan] "
+                f"epoch={trainer.current_epoch} "
+                f"step={trainer.global_step} "
+                f"batch={batch_idx + 1}/{total if total is not None else '?'}"
+                f"{loss_text}"
+            )
+
+        def on_validation_epoch_start(self, trainer, pl_module) -> None:
+            total = _resolve_batch_total(trainer.num_val_batches)
+            phase = "sanity_val_start" if trainer.sanity_checking else "val_epoch_start"
+            console.print(
+                f"[magenta]{phase}[/magenta] "
+                f"epoch={trainer.current_epoch} "
+                f"batches={total if total is not None else '?'}"
+            )
+
+        def on_validation_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0) -> None:
+            total = _resolve_batch_total(trainer.num_val_batches)
+            phase = "sanity_val_step" if trainer.sanity_checking else "val_step"
+            console.print(
+                f"[magenta]{phase}[/magenta] "
+                f"epoch={trainer.current_epoch} "
+                f"batch={batch_idx + 1}/{total if total is not None else '?'}"
+            )
+
+        def on_validation_epoch_end(self, trainer, pl_module) -> None:
+            phase = "sanity_val_end" if trainer.sanity_checking else "val_epoch_end"
+            console.print(f"[magenta]{phase}[/magenta] epoch={trainer.current_epoch}")
+
+        def on_train_epoch_end(self, trainer, pl_module) -> None:
+            console.print(f"[cyan]train_epoch_end[/cyan] epoch={trainer.current_epoch}")
+
+    return StepProgressCallback()
+
+
 def _build_strategy(strategy_cfg):
     name = strategy_cfg.name
     if name in (None, "", "auto"):
@@ -196,24 +276,28 @@ def _write_train_metrics_csv(
     final_metrics: dict[str, Any],
     final_epoch: int,
 ) -> None:
-    rows = _flatten_epoch_metric_rows(_extract_epoch_metric_rows(logger_metrics_path))
+    rows = _pivot_epoch_metric_rows(_extract_epoch_metric_rows(logger_metrics_path))
     if not rows:
-        fallback_rows: list[dict[str, Any]] = []
+        fallback_rows_by_split: dict[str, dict[str, Any]] = {}
         for key, value in final_metrics.items():
             if not _is_train_or_val_metric(key):
                 continue
             normalized_key = _normalize_metric_name(key)
-            fallback_rows.append(
+            split = _metric_split(normalized_key)
+            metric_name = _metric_base_name(normalized_key)
+            row = fallback_rows_by_split.setdefault(
+                split,
                 {
                     "epoch": final_epoch,
-                    "split": _metric_split(normalized_key),
-                    "metric": _metric_base_name(normalized_key),
-                    "value": _to_python(value),
-                }
+                    "split": split,
+                },
             )
-        rows = fallback_rows
+            row[metric_name] = _to_python(value)
+        rows = [fallback_rows_by_split[split] for split in sorted(fallback_rows_by_split)]
 
-    fieldnames = ["epoch", "split", "metric", "value"]
+    fieldnames = ["epoch", "split"]
+    metric_names = sorted({key for row in rows for key in row if key not in {"epoch", "split"}})
+    fieldnames.extend(metric_names)
 
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -272,22 +356,26 @@ def _normalize_metric_name(key: str) -> str:
     return key.replace("/", "_")
 
 
-def _flatten_epoch_metric_rows(epoch_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    flattened_rows: list[dict[str, Any]] = []
+def _pivot_epoch_metric_rows(epoch_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    pivoted_rows: list[dict[str, Any]] = []
     for row in epoch_rows:
         epoch = row["epoch"]
+        rows_by_split: dict[str, dict[str, Any]] = {}
         for key, value in sorted(row.items()):
             if key == "epoch":
                 continue
-            flattened_rows.append(
+            split = _metric_split(key)
+            metric_name = _metric_base_name(key)
+            split_row = rows_by_split.setdefault(
+                split,
                 {
                     "epoch": epoch,
-                    "split": _metric_split(key),
-                    "metric": _metric_base_name(key),
-                    "value": value,
-                }
+                    "split": split,
+                },
             )
-    return flattened_rows
+            split_row[metric_name] = value
+        pivoted_rows.extend(rows_by_split[split] for split in sorted(rows_by_split))
+    return pivoted_rows
 
 
 def _metric_split(metric_name: str) -> str:
