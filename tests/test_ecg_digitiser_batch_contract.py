@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pandas as pd
 from PIL import Image
 
+from src.inferences import ecg_digitiser_batch as batch_module
 from src.inferences.ecg_digitiser_batch import stage_selected_inputs
 from src.pipeline import prepare_ecg_digitiser_infer_inputs as prepare_module
 
@@ -130,3 +131,14 @@ def test_prepare_ecg_digitiser_infer_inputs_workflow_writes_prepare_outputs(tmp_
         "00000_raw-0_0000.png",
         "00001_raw-1_0000.png",
     ]
+
+
+def test_resolve_nnunet_predict_command_uses_predict_entry_point_fallback(monkeypatch) -> None:
+    monkeypatch.setattr(batch_module.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(batch_module, "_find_nnunet_predict_module", lambda: object())
+
+    command = batch_module.resolve_nnunet_predict_command()
+
+    assert command is not None
+    assert command[1] == "-c"
+    assert "predict_entry_point" in command[2]

@@ -217,7 +217,11 @@ def resolve_nnunet_predict_command() -> list[str] | None:
 
     module_spec = _find_nnunet_predict_module()
     if module_spec is not None:
-        return [sys.executable, "-m", "nnunetv2.inference.predict_from_raw_data"]
+        return [
+            sys.executable,
+            "-c",
+            "from nnunetv2.inference.predict_from_raw_data import predict_entry_point; predict_entry_point()",
+        ]
     return None
 
 
