@@ -93,7 +93,7 @@ def case_id_from_prepared_name(name: str) -> str:
 
 def pil_rgb_to_tensor(image: Image.Image) -> torch.Tensor:
     rgb = image.convert("RGB")
-    array = np.asarray(rgb, dtype=np.uint8)
+    array = np.array(rgb, dtype=np.uint8, copy=True)
     return torch.from_numpy(array).permute(2, 0, 1).contiguous()
 
 

@@ -116,8 +116,22 @@ def _run_named_workflow(name: str | None, params: dict[str, Any], cfg: PresetCon
         raise ValueError("Enabled ECG digitiser stages must set `name`.")
     if name not in WORKFLOW_MODULES:
         raise ValueError(f"Unsupported ECG digitiser data workflow: {name}")
-    module = import_module(WORKFLOW_MODULES[name])
+    module = _import_workflow_module(WORKFLOW_MODULES[name])
     module.run(_to_namespace({"pipeline": _with_preset_name(params, cfg)}))
+
+
+def _import_workflow_module(module_name: str):
+    try:
+        return import_module(module_name)
+    except ModuleNotFoundError as exc:
+        fallback_name: str | None = None
+        if module_name.startswith("src."):
+            fallback_name = module_name[4:]
+        elif not module_name.startswith("src."):
+            fallback_name = f"src.{module_name}"
+        if fallback_name is None or exc.name != module_name:
+            raise
+        return import_module(fallback_name)
 
 
 def _to_namespace(data: Any) -> Any:
