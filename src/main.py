@@ -226,6 +226,10 @@ def log(
     extension: Annotated[
         str, typer.Option("--extension", help="Comma-separated log extensions.")
     ] = "out,err",
+    name: Annotated[
+        str | None,
+        typer.Option("--name", help="Shell-style filename pattern, e.g. '*5812578*'. Quote it in the shell."),
+    ] = None,
     name_include: Annotated[
         str | None, typer.Option("--name-include", help="Only include filenames containing this text.")
     ] = None,
@@ -241,6 +245,7 @@ def log(
     show_logs(
         log_dir=log_dir,
         extensions=extension,
+        name_pattern=name,
         name_include=name_include,
         name_exclude=name_exclude,
         tail=tail,
