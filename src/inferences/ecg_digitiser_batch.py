@@ -200,10 +200,48 @@ def resolve_nnunet_predict_command() -> list[str] | None:
     cli_path = shutil.which("nnUNetv2_predict")
     if cli_path is not None:
         return [cli_path]
-    module_spec = importlib.util.find_spec("nnunetv2.inference.predict_from_raw_data")
+
+    module_spec = _find_nnunet_predict_module()
     if module_spec is not None:
         return [sys.executable, "-m", "nnunetv2.inference.predict_from_raw_data"]
     return None
+
+
+def _find_nnunet_predict_module():
+    try:
+        module_spec = importlib.util.find_spec("nnunetv2.inference.predict_from_raw_data")
+    except ModuleNotFoundError:
+        module_spec = None
+    if module_spec is not None:
+        return module_spec
+
+    vendored_root = _ensure_vendored_nnunet_on_path()
+    if vendored_root is None:
+        return None
+
+    try:
+        return importlib.util.find_spec("nnunetv2.inference.predict_from_raw_data")
+    except ModuleNotFoundError:
+        return None
+
+
+def _ensure_vendored_nnunet_on_path() -> Path | None:
+    repo_root = Path(__file__).resolve().parents[2]
+    vendored_root = repo_root / "external" / "ECG-Digitiser" / "nnUNet"
+    package_root = vendored_root / "nnunetv2"
+    if not package_root.is_dir():
+        return None
+
+    vendored_root_text = str(vendored_root)
+    if vendored_root_text not in sys.path:
+        sys.path.insert(0, vendored_root_text)
+
+    pythonpath_parts = [part for part in os.environ.get("PYTHONPATH", "").split(os.pathsep) if part]
+    if vendored_root_text not in pythonpath_parts:
+        pythonpath_parts.insert(0, vendored_root_text)
+        os.environ["PYTHONPATH"] = os.pathsep.join(pythonpath_parts)
+
+    return vendored_root
 
 
 def load_hybrid_refiner_bundle(checkpoint_path: Path, device_text: str) -> dict[str, Any]:
