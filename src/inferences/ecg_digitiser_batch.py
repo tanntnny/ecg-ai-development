@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import math
 import os
@@ -111,9 +112,18 @@ def summarize_input_channels(image_dir: Path, *, max_samples: int = 16) -> dict[
 
 
 def load_expected_model_channels(model_dir: Path, dataset_name: str) -> int | None:
-    dataset_json_path = model_dir.parent / "nnUNet_preprocessed" / dataset_name / "dataset.json"
-    if not dataset_json_path.is_file():
+    candidate_paths = [
+        model_dir.parent / "nnUNet_preprocessed" / dataset_name / "dataset.json",
+        model_dir / "nnUNet_preprocessed" / dataset_name / "dataset.json",
+    ]
+    results_root = model_dir / "nnUNet_results" / dataset_name
+    if results_root.is_dir():
+        candidate_paths.extend(sorted(results_root.glob("*/dataset.json")))
+
+    dataset_json_path = next((path for path in candidate_paths if path.is_file()), None)
+    if dataset_json_path is None:
         return None
+
     payload = json.loads(dataset_json_path.read_text())
     channel_names = payload.get("channel_names")
     if isinstance(channel_names, dict):
@@ -130,6 +140,7 @@ def compute_batch_preflight_table(
     dataset_name: str,
 ) -> pd.DataFrame:
     weight_files = find_model_weight_files(model_results_dir)
+    nnunet_predict_command = resolve_nnunet_predict_command()
     preflight_df = pd.DataFrame(
         [
             {"check": "input_image_dir_exists", "ok": input_image_dir.exists(), "value": str(input_image_dir), "detail": ""},
@@ -142,7 +153,12 @@ def compute_batch_preflight_table(
                 "value": len(weight_files),
                 "detail": str(weight_files[0]) if weight_files else "No .pth files found under nnUNet_results",
             },
-            {"check": "nnunet_cli_found", "ok": shutil.which("nnUNetv2_predict") is not None, "value": shutil.which("nnUNetv2_predict") or "missing", "detail": ""},
+            {
+                "check": "nnunet_predict_available",
+                "ok": nnunet_predict_command is not None,
+                "value": shell_join(nnunet_predict_command) if nnunet_predict_command is not None else "missing",
+                "detail": "Uses nnUNetv2_predict when on PATH, otherwise falls back to `python -m nnunetv2.inference.predict_from_raw_data`.",
+            },
         ]
     )
     expected_model_channels = load_expected_model_channels(model_dir, dataset_name)
@@ -178,6 +194,16 @@ def load_digitize_helper_module(repo_dir: Path | None = None) -> ModuleType:
     from src import ecg_digitiser_helper
 
     return ecg_digitiser_helper
+
+
+def resolve_nnunet_predict_command() -> list[str] | None:
+    cli_path = shutil.which("nnUNetv2_predict")
+    if cli_path is not None:
+        return [cli_path]
+    module_spec = importlib.util.find_spec("nnunetv2.inference.predict_from_raw_data")
+    if module_spec is not None:
+        return [sys.executable, "-m", "nnunetv2.inference.predict_from_raw_data"]
+    return None
 
 
 def load_hybrid_refiner_bundle(checkpoint_path: Path, device_text: str) -> dict[str, Any]:
@@ -358,8 +384,11 @@ def build_segmentation_command(
     num_parts: int,
     part_id: int,
 ) -> list[str]:
+    command_prefix = resolve_nnunet_predict_command()
+    if command_prefix is None:
+        raise RuntimeError("nnU-Net predictor is unavailable: neither `nnUNetv2_predict` nor the Python module entrypoint could be resolved.")
     command: list[str] = [
-        "nnUNetv2_predict",
+        *command_prefix,
         "-d",
         dataset_name,
         "-i",

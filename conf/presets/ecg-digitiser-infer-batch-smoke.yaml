@@ -1,10 +1,10 @@
 id: ecg-digitiser-infer-batch-smoke
-description: Smoke-test traced ECG-Digitiser batch inference on a tiny image subset.
+description: Smoke-test traced ECG-Digitiser batch inference on a single-image CPU subset.
 engine: external_ecg_digitiser
 data:
   name: ecg_digitiser
   params:
-    predict_image_dir: data/extracted-ecg-v2/raw/images
+    predict_image_dir: data/extracted-ecg-v2/raw/images-smoke
 model:
   name: ecg_digitiser
 download:
@@ -28,13 +28,16 @@ inference:
   enabled: true
   name: ecg_digitiser_batch
   params:
-    input_image_dir: data/extracted-ecg-v2/raw/images
+    input_image_dir: data/extracted-ecg-v2/raw/images-smoke
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
     model_dir: outputs/ecg-digitiser-train-tiny/model
-    max_iters: 3
-    images_per_chunk: 3
-    allow_failures: true
+    max_iters: 1
+    images_per_chunk: 1
+    allow_failures: false
     profiling_enabled: false
+    device: cpu
+    npp: 1
+    nps: 1
     postprocess_mode: viterbi_trace
     trace:
       x_outlier_k: 6.0

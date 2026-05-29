@@ -7,16 +7,16 @@ from utils.configs import PresetConfig
 
 
 TRAIN_STAGES = {
-    "ecg_digitiser_train": ("src.train_digitiser", "run"),
+    "ecg_digitiser_train": ("train_digitiser", "run"),
 }
 
 EVAL_STAGES = {
-    "ecg_digitiser": ("src.evals.ecg_digitiser", "run"),
+    "ecg_digitiser": ("evals.ecg_digitiser", "run"),
 }
 
 INFERENCE_STAGES = {
-    "ecg_digitiser_batch": ("src.inferences.ecg_digitiser_batch", "run"),
-    "ecg_digitiser_hybrid": ("src.inferences.ecg_digitiser_hybrid", "run"),
+    "ecg_digitiser_batch": ("inferences.ecg_digitiser_batch", "run"),
+    "ecg_digitiser_hybrid": ("inferences.ecg_digitiser_hybrid", "run"),
 }
 
 
