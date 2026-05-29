@@ -9,6 +9,7 @@ python src/main.py download --preset conf/presets/ecg-digitiser-download.yaml
 python src/main.py prepare --preset conf/presets/ecg-digitiser-prepare-smoke.yaml
 python src/main.py train --preset conf/presets/ecg-digitiser-train-smoke.yaml
 python src/main.py inference --preset conf/presets/ecg-digitiser-infer-batch.yaml
+python src/main.py inference --preset conf/presets/ecg-digitiser-infer-batch-smoke.yaml
 ```
 
 Cluster submission uses the same preset:

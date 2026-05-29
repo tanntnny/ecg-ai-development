@@ -49,8 +49,41 @@ def test_extract_prepare_preset_uses_single_entry_workflow() -> None:
 def test_no_ecg_preset_uses_removed_external_engine_or_sequence() -> None:
     for preset_path in sorted((ROOT / "conf/presets").glob("ecg-*.yaml")):
         cfg = load_config(preset_path)
+        if cfg.id in {"ecg-digitiser-infer-batch", "ecg-digitiser-infer-batch-smoke"}:
+            assert cfg.engine == "external_ecg_digitiser"
+            assert cfg.inference.name == "ecg_digitiser_batch"
+            continue
         assert cfg.engine == "lightning"
         assert cfg.prepare.name != "pipeline_sequence"
+
+
+def test_ecg_digitiser_infer_batch_preset_targets_traced_external_inference() -> None:
+    cfg = load_config(ROOT / "conf/presets/ecg-digitiser-infer-batch.yaml")
+
+    assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.inference.enabled is True
+    assert cfg.inference.name == "ecg_digitiser_batch"
+    assert cfg.inference.params["repo_dir"] == "external/ECG-Digitiser"
+    assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
+    assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch"
+    assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
+    assert cfg.inference.params["trace"]["end_prior_weight"] == pytest.approx(0.8)
+    assert cfg.runtime.output_dir == str(ROOT / "outputs/ecg-digitiser-infer-batch")
+
+
+def test_ecg_digitiser_infer_batch_smoke_preset_targets_traced_external_inference() -> None:
+    cfg = load_config(ROOT / "conf/presets/ecg-digitiser-infer-batch-smoke.yaml")
+
+    assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.inference.enabled is True
+    assert cfg.inference.name == "ecg_digitiser_batch"
+    assert cfg.inference.params["repo_dir"] == "external/ECG-Digitiser"
+    assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
+    assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch-smoke"
+    assert cfg.inference.params["max_iters"] == 3
+    assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
+    assert cfg.inference.params["trace"]["start_prior_weight"] == pytest.approx(0.8)
+    assert cfg.runtime.output_dir == str(ROOT / "outputs/ecg-digitiser-infer-batch-smoke")
 
 
 def test_risk_train_preset_wires_supervised_manifest_and_stats() -> None:

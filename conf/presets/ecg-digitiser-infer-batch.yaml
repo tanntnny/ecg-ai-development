@@ -1,6 +1,6 @@
 id: ecg-digitiser-infer-batch
-description: Run native Lightning ECG digitiser inference over a directory of source images.
-engine: lightning
+description: Run traced ECG-Digitiser batch inference over a directory of source images.
+engine: external_ecg_digitiser
 data:
   name: ecg_digitiser
   params:
@@ -29,7 +29,38 @@ eval:
   metrics: []
 inference:
   enabled: true
-  checkpoint: best
+  name: ecg_digitiser_batch
+  params:
+    repo_dir: external/ECG-Digitiser
+    input_image_dir: data/extracted-ecg-v2/raw/images
+    work_dir: outputs/ecg-digitiser-infer-batch
+    allow_failures: true
+    profiling_enabled: true
+    postprocess_mode: viterbi_trace
+    trace:
+      x_outlier_k: 6.0
+      x_outlier_min_points: 20
+      x_outlier_max_remove_ratio: 0.15
+      y_outlier_enabled: true
+      y_outlier_window_px: 24
+      y_outlier_min_neighbors: 5
+      y_outlier_mad_scale: 6.0
+      y_outlier_abs_thresh: 12.0
+      y_outlier_max_remove_ratio: 0.20
+      max_jump: 120
+      smooth_penalty: 0.15
+      holding_penalty: 0.05
+      holding_deadzone_px: 0
+      ink_bonus: 20.0
+      hint_weight: 35.0
+      hint_flat_radius_px: 5
+      hint_decay_px: 16.0
+      x_margin_px: 6
+      y_margin_px: 120
+      start_prior_weight: 0.8
+      end_prior_weight: 0.8
+      endpoint_window_px: 12
+      min_trace_columns: 8
 slurm:
   enabled: true
   account: null
