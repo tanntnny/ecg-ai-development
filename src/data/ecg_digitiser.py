@@ -20,6 +20,7 @@ WORKFLOW_MODULES = {
     "download_ecg_digitiser_data": "src.pipeline.download_ecg_digitiser_data",
     "download_ecg_digitiser_data_kaggle": "src.pipeline.download_ecg_digitiser_data_kaggle",
     "prepare_ecg_digitiser_data": "src.pipeline.prepare_ecg_digitiser_data",
+    "prepare_ecg_digitiser_infer_inputs": "src.pipeline.prepare_ecg_digitiser_infer_inputs",
     "prepare_ecg_digitiser_finetune_v2": "src.pipeline.prepare_ecg_digitiser_finetune_v2",
     "prepare_hybrid_ecg_digitiser_data": "src.pipeline.prepare_hybrid_ecg_digitiser_data",
 }

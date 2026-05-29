@@ -7,6 +7,7 @@ Common runs:
 ```bash
 uv run python src/main.py download --preset conf/presets/ecg-digitiser-download.yaml
 uv run python src/main.py prepare --preset conf/presets/ecg-digitiser-prepare-smoke.yaml
+uv run python src/main.py prepare --preset conf/presets/ecg-digitiser-infer-batch.yaml
 uv run python src/main.py train --preset conf/presets/ecg-digitiser-train-smoke.yaml
 uv run python src/main.py inference --preset conf/presets/ecg-digitiser-infer-batch.yaml
 uv run python src/main.py inference --preset conf/presets/ecg-digitiser-infer-batch-smoke.yaml

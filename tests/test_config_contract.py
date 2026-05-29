@@ -61,13 +61,18 @@ def test_ecg_digitiser_infer_batch_preset_targets_traced_external_inference() ->
     cfg = load_config(ROOT / "conf/presets/ecg-digitiser-infer-batch.yaml")
 
     assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.prepare.enabled is True
+    assert cfg.prepare.name == "prepare_ecg_digitiser_infer_inputs"
+    assert cfg.prepare.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
+    assert cfg.prepare.params["run_input_dir"] == "data/extracted-ecg-v2/preprocessed/images"
+    assert cfg.prepare.params["prepare_num_workers"] == 8
     assert cfg.inference.enabled is True
     assert cfg.inference.name == "ecg_digitiser_batch"
-    assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
+    assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/preprocessed/images"
     assert cfg.inference.params["run_input_dir"] == "data/extracted-ecg-v2/preprocessed/images"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch"
     assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
-    assert cfg.inference.params["prepare_num_workers"] == 8
+    assert cfg.inference.params["prepared_inputs"] is True
     assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
     assert cfg.inference.params["trace"]["end_prior_weight"] == pytest.approx(0.8)
     assert cfg.runtime.output_dir == str(ROOT / "outputs/ecg-digitiser-infer-batch")
@@ -77,15 +82,20 @@ def test_ecg_digitiser_infer_batch_smoke_preset_targets_traced_external_inferenc
     cfg = load_config(ROOT / "conf/presets/ecg-digitiser-infer-batch-smoke.yaml")
 
     assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.prepare.enabled is True
+    assert cfg.prepare.name == "prepare_ecg_digitiser_infer_inputs"
+    assert cfg.prepare.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images-smoke"
+    assert cfg.prepare.params["run_input_dir"] == "data/extracted-ecg-v2/preprocessed/images-smoke"
+    assert cfg.prepare.params["prepare_num_workers"] == 1
     assert cfg.inference.enabled is True
     assert cfg.inference.name == "ecg_digitiser_batch"
-    assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images-smoke"
+    assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/preprocessed/images-smoke"
     assert cfg.inference.params["run_input_dir"] == "data/extracted-ecg-v2/preprocessed/images-smoke"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch-smoke"
     assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
     assert cfg.inference.params["max_iters"] == 1
     assert cfg.inference.params["images_per_chunk"] == 1
-    assert cfg.inference.params["prepare_num_workers"] == 1
+    assert cfg.inference.params["prepared_inputs"] is True
     assert cfg.inference.params["device"] == "cpu"
     assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
     assert cfg.inference.params["trace"]["start_prior_weight"] == pytest.approx(0.8)

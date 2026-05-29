@@ -84,6 +84,13 @@ def build_case_id(index: int, stem: str) -> str:
     return f"{index:05d}_{sanitize_filename_token(stem)}"
 
 
+def case_id_from_prepared_name(name: str) -> str:
+    stem = Path(name).stem
+    if stem.endswith("_0000"):
+        return stem[:-5]
+    return stem
+
+
 def pil_rgb_to_tensor(image: Image.Image) -> torch.Tensor:
     rgb = image.convert("RGB")
     array = np.asarray(rgb, dtype=np.uint8)
@@ -355,16 +362,35 @@ def stage_selected_inputs(
     run_input_dir: Path,
     allow_failures: bool,
     helper_module: ModuleType,
-    max_workers: int,
+    max_workers: int = 1,
+    prepared_inputs: bool = False,
     progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
 ) -> pd.DataFrame:
-    if run_input_dir.exists():
+    if run_input_dir.exists() and not prepared_inputs:
         shutil.rmtree(run_input_dir)
     run_input_dir.mkdir(parents=True, exist_ok=True)
 
     total_rows = len(inventory_df)
     if total_rows == 0:
         raise RuntimeError("No input images were provided for staging.")
+
+    if prepared_inputs:
+        rows: list[dict[str, Any]] = []
+        for index, row in enumerate(inventory_df.to_dict("records"), start=1):
+            source_path = Path(str(row["source_path"])).resolve()
+            record = {
+                **row,
+                "record_id": case_id_from_prepared_name(str(row["image_name"])),
+                "staged_image_name": source_path.name,
+                "staged_input_path": str(source_path),
+                "rotation_angle_deg": None,
+                "status": "staged",
+                "error": None,
+            }
+            rows.append(record)
+            if progress_callback is not None:
+                progress_callback(index, total_rows, record)
+        return pd.DataFrame(rows)
 
     def stage_single_input(index: int, row: dict[str, Any]) -> dict[str, Any]:
         source_path = Path(str(row["source_path"]))
@@ -890,13 +916,13 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     npp = int(cfg.get("npp", 3))
     nps = int(cfg.get("nps", 3))
     images_per_chunk = int(cfg.get("images_per_chunk", -1))
+    prepared_inputs = bool(cfg.get("prepared_inputs", False))
     allow_failures = bool(cfg.get("allow_failures", True))
     profiling_enabled = bool(cfg.get("profiling_enabled", True))
     profiling_mode = str(cfg.get("profiling_mode", "stage+gpu"))
     hybrid_refiner_checkpoint = normalize_path(cfg.get("hybrid_refiner_checkpoint"), project_root)
 
     staged_input_dir = normalize_path(cfg.get("run_input_dir"), project_root) or (work_dir / "input").resolve()
-    prepare_num_workers = max(1, int(cfg.get("prepare_num_workers", os.cpu_count() or 1)))
     segmentation_workspace_dir = (work_dir / "segmentation_workspace").resolve()
     raw_mask_dir = (work_dir / "segmentation_raw").resolve()
     overlay_dir = (work_dir / "segmentation_overlay").resolve()
@@ -935,7 +961,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Model Dir", model_dir),
             ("Work Dir", work_dir),
             ("Prepared Image Dir", staged_input_dir),
-            ("Prepare Workers", prepare_num_workers),
+            ("Prepared Inputs", prepared_inputs),
             ("Images Per Chunk", images_per_chunk),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
             ("Postprocess Mode", postprocess_mode),
@@ -1007,24 +1033,24 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             run_input_dir=staged_input_dir,
             allow_failures=allow_failures,
             helper_module=helper_module,
-            max_workers=prepare_num_workers,
+            prepared_inputs=prepared_inputs,
             progress_callback=lambda completed, total, record: tracker.update_stage(
                 "stage_selected_inputs",
                 detail={
                     "progress": {
-                        "prepared_images": completed,
+                        "selected_images": completed,
                         "total_images": total,
                     }
                 },
                 result={"latest_record": record},
                 message=(
-                    f"Prepared {completed}/{total} images"
+                    f"Selected {completed}/{total} prepared images"
                     if total <= 20 or completed == total or completed % 25 == 0
                     else None
                 ),
             ),
         ),
-        detail={"run_input_dir": staged_input_dir, "prepare_num_workers": prepare_num_workers},
+        detail={"run_input_dir": staged_input_dir, "prepared_inputs": prepared_inputs},
     )
 
     staged_df = staging_manifest_df[staging_manifest_df["status"] == "staged"].copy().reset_index(drop=True)

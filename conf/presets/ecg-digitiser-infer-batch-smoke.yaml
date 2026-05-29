@@ -10,7 +10,14 @@ model:
 download:
   enabled: false
 prepare:
-  enabled: false
+  enabled: true
+  name: prepare_ecg_digitiser_infer_inputs
+  params:
+    input_image_dir: data/extracted-ecg-v2/raw/images-smoke
+    run_input_dir: data/extracted-ecg-v2/preprocessed/images-smoke
+    work_dir: outputs/ecg-digitiser-infer-batch-smoke
+    prepare_num_workers: 1
+    allow_failures: false
 train:
   enabled: false
   trainer:
@@ -28,13 +35,13 @@ inference:
   enabled: true
   name: ecg_digitiser_batch
   params:
-    input_image_dir: data/extracted-ecg-v2/raw/images-smoke
+    input_image_dir: data/extracted-ecg-v2/preprocessed/images-smoke
     run_input_dir: data/extracted-ecg-v2/preprocessed/images-smoke
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
     model_dir: outputs/ecg-digitiser-train-tiny/model
     max_iters: 1
     images_per_chunk: 1
-    prepare_num_workers: 1
+    prepared_inputs: true
     allow_failures: false
     profiling_enabled: false
     device: cpu

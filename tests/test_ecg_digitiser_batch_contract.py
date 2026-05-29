@@ -7,6 +7,7 @@ import pandas as pd
 from PIL import Image
 
 from src.inferences.ecg_digitiser_batch import stage_selected_inputs
+from src.pipeline import prepare_ecg_digitiser_infer_inputs as prepare_module
 
 
 def test_stage_selected_inputs_writes_prepared_images_with_progress(tmp_path: Path) -> None:
@@ -54,4 +55,78 @@ def test_stage_selected_inputs_writes_prepared_images_with_progress(tmp_path: Pa
         "00000_sample-0_0000.png",
         "00001_sample-1_0000.png",
         "00002_sample-2_0000.png",
+    ]
+
+
+def test_stage_selected_inputs_reuses_prepared_images_without_rewriting(tmp_path: Path) -> None:
+    prepared_dir = tmp_path / "prepared-images"
+    prepared_dir.mkdir()
+
+    prepared_paths: list[Path] = []
+    for name in ("00000_alpha_0000.png", "00001_beta_0000.png"):
+        image_path = prepared_dir / name
+        Image.new("L", (8, 8), color=128).save(image_path)
+        prepared_paths.append(image_path)
+
+    inventory_df = pd.DataFrame(
+        [
+            {
+                "image_stem": path.stem,
+                "image_name": path.name,
+                "source_path": str(path),
+            }
+            for path in prepared_paths
+        ]
+    )
+
+    manifest_df = stage_selected_inputs(
+        inventory_df,
+        run_input_dir=prepared_dir,
+        allow_failures=False,
+        helper_module=SimpleNamespace(get_rotation_angle=lambda _: 0.0),
+        prepared_inputs=True,
+    )
+
+    assert manifest_df["status"].tolist() == ["staged", "staged"]
+    assert manifest_df["record_id"].tolist() == ["00000_alpha", "00001_beta"]
+    assert manifest_df["staged_image_name"].tolist() == [path.name for path in prepared_paths]
+    assert manifest_df["staged_input_path"].tolist() == [str(path.resolve()) for path in prepared_paths]
+
+
+def test_prepare_ecg_digitiser_infer_inputs_workflow_writes_prepare_outputs(tmp_path: Path, monkeypatch) -> None:
+    source_dir = tmp_path / "raw-images"
+    prepared_dir = tmp_path / "prepared-images"
+    work_dir = tmp_path / "work"
+    source_dir.mkdir()
+
+    for index in range(2):
+        Image.new("RGB", (10, 10), color=(20 * index, 40, 120)).save(source_dir / f"raw-{index}.png")
+
+    monkeypatch.setattr(
+        prepare_module,
+        "load_digitize_helper_module",
+        lambda _repo_dir=None: SimpleNamespace(
+            get_rotation_angle=lambda _: 0.0,
+            __file__=str(tmp_path / "fake_helper.py"),
+        ),
+    )
+
+    prepare_module.run(
+        SimpleNamespace(
+            pipeline=SimpleNamespace(
+                input_image_dir=str(source_dir),
+                run_input_dir=str(prepared_dir),
+                work_dir=str(work_dir),
+                prepare_num_workers=2,
+                allow_failures=False,
+            )
+        )
+    )
+
+    assert (work_dir / "prepare_run_summary.json").is_file()
+    assert (work_dir / "prepare_selected_inputs.csv").is_file()
+    assert (work_dir / "prepare_staging_manifest.csv").is_file()
+    assert sorted(path.name for path in prepared_dir.glob("*.png")) == [
+        "00000_raw-0_0000.png",
+        "00001_raw-1_0000.png",
     ]

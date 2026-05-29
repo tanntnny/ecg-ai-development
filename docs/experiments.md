@@ -14,7 +14,7 @@ This repository treats every YAML preset in `conf/presets/` as a full experiment
 | `ecg-digitiser-train-smoke.yaml` | Small smoke training run for the segmentation model. | `ecg_digitiser` | `ecg_digitiser` | train only |
 | `ecg-digitiser-train-tiny.yaml` | Compact segmentation training run. | `ecg_digitiser` | `ecg_digitiser` | train only |
 | `ecg-digitiser-nnunet.yaml` | Evaluate the native Lightning segmentation model on the prepared test split. | `ecg_digitiser` | `ecg_digitiser` | eval only |
-| `ecg-digitiser-infer-batch.yaml` | Run segmentation inference over a directory of source images. | `ecg_digitiser` | `ecg_digitiser` | inference only |
+| `ecg-digitiser-infer-batch.yaml` | Prepare grayscale inference inputs, then run segmentation inference over them. | `ecg_digitiser` | `ecg_digitiser` | `prepare_ecg_digitiser_infer_inputs` then inference |
 
 ## Extracted-ECG v2 Presets
 
