@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import math
 import os
@@ -33,7 +32,7 @@ rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 from src.evals.ecg_digitiser import (
     SUPPORTED_EXTENSIONS,
     assert_preflight_ready,
-    compute_preflight_table as compute_base_preflight_table,
+    find_model_weight_files,
     natural_sort_key,
     resolve_model_dir,
     sort_paths,
@@ -125,18 +124,26 @@ def load_expected_model_channels(model_dir: Path, dataset_name: str) -> int | No
 def compute_batch_preflight_table(
     *,
     input_image_dir: Path,
-    repo_dir: Path,
     model_dir: Path,
     model_results_dir: Path,
-    digitize_entrypoint: Path,
+    helper_module_path: Path,
     dataset_name: str,
 ) -> pd.DataFrame:
-    preflight_df = compute_base_preflight_table(
-        input_image_dir=input_image_dir,
-        repo_dir=repo_dir,
-        model_dir=model_dir,
-        model_results_dir=model_results_dir,
-        digitize_entrypoint=digitize_entrypoint,
+    weight_files = find_model_weight_files(model_results_dir)
+    preflight_df = pd.DataFrame(
+        [
+            {"check": "input_image_dir_exists", "ok": input_image_dir.exists(), "value": str(input_image_dir), "detail": ""},
+            {"check": "helper_module_exists", "ok": helper_module_path.exists(), "value": str(helper_module_path), "detail": ""},
+            {"check": "model_dir_exists", "ok": model_dir.exists(), "value": str(model_dir), "detail": ""},
+            {"check": "model_results_dir_exists", "ok": model_results_dir.exists(), "value": str(model_results_dir), "detail": ""},
+            {
+                "check": "model_weight_files_found",
+                "ok": len(weight_files) > 0,
+                "value": len(weight_files),
+                "detail": str(weight_files[0]) if weight_files else "No .pth files found under nnUNet_results",
+            },
+            {"check": "nnunet_cli_found", "ok": shutil.which("nnUNetv2_predict") is not None, "value": shutil.which("nnUNetv2_predict") or "missing", "detail": ""},
+        ]
     )
     expected_model_channels = load_expected_model_channels(model_dir, dataset_name)
     input_channel_counts = summarize_input_channels(input_image_dir)
@@ -166,31 +173,11 @@ def compute_batch_preflight_table(
     return pd.concat([preflight_df, extra_rows], ignore_index=True)
 
 
-def load_digitize_helper_module(repo_dir: Path) -> ModuleType:
-    module_path = repo_dir / "src" / "run" / "digitize.py"
-    if not module_path.is_file():
-        raise FileNotFoundError(f"Digitize helper not found: {module_path}")
+def load_digitize_helper_module(repo_dir: Path | None = None) -> ModuleType:
+    _ = repo_dir
+    from src import ecg_digitiser_helper
 
-    module_name = "ecg_digitiser_digitize_helper"
-    existing_module = sys.modules.get(module_name)
-    if existing_module is not None and Path(getattr(existing_module, "__file__", "")).resolve() == module_path.resolve():
-        return existing_module
-    if existing_module is not None:
-        sys.modules.pop(module_name, None)
-
-    helper_dir = str(module_path.parent.resolve())
-    repo_root = str(repo_dir.resolve())
-    for import_root in (helper_dir, repo_root):
-        if import_root not in sys.path:
-            sys.path.insert(0, import_root)
-
-    spec = importlib.util.spec_from_file_location(module_name, module_path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Unable to load helper module from {module_path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
+    return ecg_digitiser_helper
 
 
 def load_hybrid_refiner_bundle(checkpoint_path: Path, device_text: str) -> dict[str, Any]:
@@ -783,12 +770,13 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     repo_dir = normalize_path(cfg.get("repo_dir"), project_root)
     input_image_dir = normalize_path(cfg.get("input_image_dir"), project_root)
     work_dir = normalize_path(cfg.get("work_dir"), project_root)
-    if repo_dir is None or input_image_dir is None or work_dir is None:
-        raise RuntimeError("Preset must define repo_dir, input_image_dir, and work_dir.")
+    if input_image_dir is None or work_dir is None:
+        raise RuntimeError("Preset must define input_image_dir and work_dir.")
 
     helper_module = load_digitize_helper_module(repo_dir)
-    model_dir = resolve_model_dir(cfg, project_root, repo_dir)
+    model_dir = resolve_model_dir(cfg, project_root, repo_dir or project_root)
     model_results_dir = model_dir / "nnUNet_results"
+    helper_module_path = Path(str(getattr(helper_module, "__file__", project_root / "src/ecg_digitiser_helper.py"))).resolve()
     dataset_name = str(cfg.get("dataset_name", "")).strip() or infer_dataset_name(model_results_dir)
     trainer_name = str(cfg.get("trainer_name", "nnUNetTrainer"))
     configuration = str(cfg.get("configuration", "2d"))
@@ -839,7 +827,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Preset", preset_path),
             ("Input Image Dir", input_image_dir),
             ("Selected Images", len(selected_inputs_df)),
-            ("Repo Dir", repo_dir),
+            ("Helper Module", helper_module_path),
             ("Model Dir", model_dir),
             ("Work Dir", work_dir),
             ("Images Per Chunk", images_per_chunk),
@@ -865,6 +853,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         metadata={
             "preset_path": preset_path,
             "repo_dir": repo_dir,
+            "helper_module_path": helper_module_path,
             "model_dir": model_dir,
             "profiling_enabled": profiling_enabled,
             "profiling_mode": profiling_mode,
@@ -875,15 +864,13 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     tracker.start_stage("collect_input_inventory", detail={"input_image_dir": input_image_dir})
     tracker.complete_stage("collect_input_inventory", result={"selected_images": int(len(selected_inputs_df))})
 
-    digitize_entrypoint = repo_dir / "src" / "run" / "digitize.py"
-    tracker.start_stage("preflight", detail={"digitize_entrypoint": digitize_entrypoint})
+    tracker.start_stage("preflight", detail={"helper_module_path": helper_module_path})
     try:
         preflight_df = compute_batch_preflight_table(
             input_image_dir=input_image_dir,
-            repo_dir=repo_dir,
             model_dir=model_dir,
             model_results_dir=model_results_dir,
-            digitize_entrypoint=digitize_entrypoint,
+            helper_module_path=helper_module_path,
             dataset_name=dataset_name,
         )
         console.print("[bold]Preflight[/bold]")
@@ -956,7 +943,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             )
             gpu_before = query_gpu_snapshot(device) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
             started = time.time()
-            completed = run_command(command, cwd=repo_dir, env=env, check=False)
+            completed = run_command(command, cwd=project_root, env=env, check=False)
             duration_sec = round(time.time() - started, 4)
             gpu_after = query_gpu_snapshot(device) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
 
@@ -1105,7 +1092,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
 
     summary = {
         "preset_path": str(preset_path),
-        "repo_dir": str(repo_dir),
+        "repo_dir": str(repo_dir) if repo_dir is not None else None,
+        "helper_module_path": str(helper_module_path),
         "input_image_dir": str(input_image_dir),
         "model_dir": str(model_dir),
         "work_dir": str(work_dir),

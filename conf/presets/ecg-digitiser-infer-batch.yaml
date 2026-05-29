@@ -31,9 +31,9 @@ inference:
   enabled: true
   name: ecg_digitiser_batch
   params:
-    repo_dir: external/ECG-Digitiser
     input_image_dir: data/extracted-ecg-v2/raw/images
     work_dir: outputs/ecg-digitiser-infer-batch
+    model_dir: outputs/ecg-digitiser-train-tiny/model
     allow_failures: true
     profiling_enabled: true
     postprocess_mode: viterbi_trace

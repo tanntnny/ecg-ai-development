@@ -28,9 +28,9 @@ inference:
   enabled: true
   name: ecg_digitiser_batch
   params:
-    repo_dir: external/ECG-Digitiser
     input_image_dir: data/extracted-ecg-v2/raw/images
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
+    model_dir: outputs/ecg-digitiser-train-tiny/model
     max_iters: 3
     images_per_chunk: 3
     allow_failures: true

@@ -63,9 +63,9 @@ def test_ecg_digitiser_infer_batch_preset_targets_traced_external_inference() ->
     assert cfg.engine == "external_ecg_digitiser"
     assert cfg.inference.enabled is True
     assert cfg.inference.name == "ecg_digitiser_batch"
-    assert cfg.inference.params["repo_dir"] == "external/ECG-Digitiser"
     assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch"
+    assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
     assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
     assert cfg.inference.params["trace"]["end_prior_weight"] == pytest.approx(0.8)
     assert cfg.runtime.output_dir == str(ROOT / "outputs/ecg-digitiser-infer-batch")
@@ -77,9 +77,9 @@ def test_ecg_digitiser_infer_batch_smoke_preset_targets_traced_external_inferenc
     assert cfg.engine == "external_ecg_digitiser"
     assert cfg.inference.enabled is True
     assert cfg.inference.name == "ecg_digitiser_batch"
-    assert cfg.inference.params["repo_dir"] == "external/ECG-Digitiser"
     assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch-smoke"
+    assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
     assert cfg.inference.params["max_iters"] == 3
     assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
     assert cfg.inference.params["trace"]["start_prior_weight"] == pytest.approx(0.8)
