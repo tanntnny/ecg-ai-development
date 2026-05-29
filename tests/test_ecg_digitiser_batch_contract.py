@@ -187,6 +187,75 @@ def test_build_segmentation_progress_update_reports_running_progress() -> None:
     assert message == "Segmentation chunk 1/3 running: 47/100 masks written (61s elapsed)"
 
 
+def test_build_parallel_segmentation_progress_update_reports_active_chunks() -> None:
+    detail, message = batch_module.build_parallel_segmentation_progress_update(
+        total_chunks=4,
+        completed_chunks=1,
+        total_images=100,
+        completed_images=38,
+        running_chunks=[
+            {"part_id": 1, "image_count": 20, "completed_images": 12, "device": "cuda:0"},
+            {"part_id": 2, "image_count": 20, "completed_images": 6, "device": "cuda:1"},
+        ],
+        queued_chunks=1,
+        max_concurrency=2,
+        elapsed_sec=45.4,
+    )
+
+    assert detail == {
+        "progress": {
+            "completed_chunks": 1,
+            "total_chunks": 4,
+            "active_chunks": 2,
+            "queued_chunks": 1,
+            "max_concurrency": 2,
+            "completed_images": 38,
+            "total_images": 100,
+            "running_chunks": [
+                {
+                    "part_id": 2,
+                    "image_count": 20,
+                    "completed_images": 12,
+                    "device": "cuda:0",
+                },
+                {
+                    "part_id": 3,
+                    "image_count": 20,
+                    "completed_images": 6,
+                    "device": "cuda:1",
+                },
+            ],
+            "elapsed_sec": 45.4,
+        }
+    }
+    assert message == "Segmentation running: 38/100 masks written, 2 active chunk(s), 1 queued (45s elapsed)"
+
+
+def test_resolve_segmentation_device_slots_maps_cuda_indices() -> None:
+    slots = batch_module.resolve_segmentation_device_slots(
+        device_text="cuda",
+        segmentation_devices=["cuda:0", "1", "cuda"],
+    )
+
+    assert slots == [
+        {
+            "label": "cuda:0",
+            "command_device": "cuda",
+            "env_overrides": {"CUDA_VISIBLE_DEVICES": "0"},
+        },
+        {
+            "label": "cuda:1",
+            "command_device": "cuda",
+            "env_overrides": {"CUDA_VISIBLE_DEVICES": "1"},
+        },
+        {
+            "label": "cuda",
+            "command_device": "cuda",
+            "env_overrides": {},
+        },
+    ]
+
+
 def test_digitize_prediction_rows_reports_count_progress_and_preserves_row_order(
     tmp_path: Path,
     monkeypatch,

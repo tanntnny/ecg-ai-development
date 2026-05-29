@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
+from collections import deque
 import importlib.util
 import json
 import math
@@ -565,6 +566,46 @@ def build_segmentation_progress_update(
     return detail, message
 
 
+def build_parallel_segmentation_progress_update(
+    *,
+    total_chunks: int,
+    completed_chunks: int,
+    total_images: int,
+    completed_images: int,
+    running_chunks: list[dict[str, Any]],
+    queued_chunks: int,
+    max_concurrency: int,
+    elapsed_sec: float,
+) -> tuple[dict[str, Any], str]:
+    detail = {
+        "progress": {
+            "completed_chunks": completed_chunks,
+            "total_chunks": total_chunks,
+            "active_chunks": len(running_chunks),
+            "queued_chunks": queued_chunks,
+            "max_concurrency": max_concurrency,
+            "completed_images": completed_images,
+            "total_images": total_images,
+            "running_chunks": [
+                {
+                    "part_id": int(chunk["part_id"]) + 1,
+                    "image_count": int(chunk["image_count"]),
+                    "completed_images": int(chunk["completed_images"]),
+                    "device": str(chunk["device"]),
+                }
+                for chunk in running_chunks
+            ],
+            "elapsed_sec": round(elapsed_sec, 1),
+        }
+    }
+    message = (
+        f"Segmentation running: {completed_images}/{total_images} masks written, "
+        f"{len(running_chunks)} active chunk(s), {queued_chunks} queued "
+        f"({elapsed_sec:.0f}s elapsed)"
+    )
+    return detail, message
+
+
 def chunk_case_records(staged_df: pd.DataFrame, images_per_chunk: int) -> list[pd.DataFrame]:
     staged_rows = staged_df[staged_df["status"] == "staged"].copy().reset_index(drop=True)
     if staged_rows.empty:
@@ -947,6 +988,96 @@ def save_run_artifacts(
     write_json(work_dir / "run_summary.json", summary)
 
 
+def resolve_segmentation_device_slots(
+    *,
+    device_text: str,
+    segmentation_devices: Any | None,
+) -> list[dict[str, Any]]:
+    raw_entries: list[Any]
+    if segmentation_devices is None:
+        raw_entries = [device_text]
+    elif isinstance(segmentation_devices, str):
+        raw_entries = [part.strip() for part in segmentation_devices.split(",")]
+    else:
+        raw_entries = list(segmentation_devices)
+
+    slots: list[dict[str, Any]] = []
+    for entry in raw_entries:
+        label = str(entry).strip()
+        if not label:
+            continue
+        command_device = label
+        env_overrides: dict[str, str] = {}
+        if label.isdigit():
+            label = f"cuda:{label}"
+            command_device = "cuda"
+            env_overrides["CUDA_VISIBLE_DEVICES"] = str(entry).strip()
+        elif label.startswith("cuda:"):
+            command_device = "cuda"
+            env_overrides["CUDA_VISIBLE_DEVICES"] = label.split(":", 1)[1]
+        slots.append(
+            {
+                "label": label,
+                "command_device": command_device,
+                "env_overrides": env_overrides,
+            }
+        )
+
+    if not slots:
+        return [
+            {
+                "label": device_text,
+                "command_device": device_text,
+                "env_overrides": {},
+            }
+        ]
+    return slots
+
+
+def run_segmentation_chunk_job(
+    job: dict[str, Any],
+    *,
+    cwd: Path,
+    env_base: dict[str, str],
+    profiling_enabled: bool,
+    profiling_mode: str,
+    stream_output: bool,
+    heartbeat_interval_sec: float | None = None,
+    heartbeat: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    chunk_env = env_base.copy()
+    chunk_env.update({str(key): str(value) for key, value in job["env_overrides"].items()})
+    device_label = str(job["device_label"])
+    gpu_before = query_gpu_snapshot(device_label) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
+    started = time.time()
+    completed = run_command(
+        job["command"],
+        cwd=cwd,
+        env=chunk_env,
+        check=False,
+        stream_output=stream_output,
+        heartbeat_interval_sec=heartbeat_interval_sec,
+        heartbeat=heartbeat,
+    )
+    duration_sec = round(time.time() - started, 4)
+    gpu_after = query_gpu_snapshot(device_label) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
+    return {
+        "part_id": int(job["part_id"]),
+        "num_parts": int(job["num_parts"]),
+        "image_count": int(job["image_count"]),
+        "case_ids": list(job["case_ids"]),
+        "device": device_label,
+        "command_text": shell_join(job["command"]),
+        "duration_sec": duration_sec,
+        "images_per_sec": round(int(job["image_count"]) / duration_sec, 4) if duration_sec > 0 else None,
+        "returncode": int(completed.returncode),
+        "stdout_tail": (completed.stdout or "")[-2000:],
+        "stderr_tail": (completed.stderr or "")[-2000:],
+        "gpu_before": gpu_before,
+        "gpu_after": gpu_after,
+    }
+
+
 def digitize_prediction_rows(
     staged_df: pd.DataFrame,
     *,
@@ -1058,6 +1189,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     npp = int(cfg.get("npp", 3))
     nps = int(cfg.get("nps", 3))
     images_per_chunk = int(cfg.get("images_per_chunk", -1))
+    segmentation_max_concurrency = max(1, int(cfg.get("segmentation_max_concurrency", 1)))
     stage_num_workers = max(1, int(cfg.get("stage_num_workers", 1)))
     digitize_num_workers = max(1, int(cfg.get("digitize_num_workers", 1)))
     prepared_inputs = bool(cfg.get("prepared_inputs", False))
@@ -1087,6 +1219,10 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         if hybrid_refiner_checkpoint is not None
         else None
     )
+    segmentation_device_slots = resolve_segmentation_device_slots(
+        device_text=device,
+        segmentation_devices=cfg.get("segmentation_devices"),
+    )
 
     selected_inputs_df = collect_input_inventory(
         input_image_dir,
@@ -1113,6 +1249,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Prepared Image Dir", staged_input_dir),
             ("Prepared Inputs", prepared_inputs),
             ("Images Per Chunk", images_per_chunk),
+            ("Segmentation Devices", ", ".join(str(slot["label"]) for slot in segmentation_device_slots)),
+            ("Segmentation Concurrency", segmentation_max_concurrency),
             ("Stage Workers", stage_num_workers),
             ("Digitize Workers", digitize_num_workers),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
@@ -1139,6 +1277,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "repo_dir": repo_dir,
             "helper_module_path": helper_module_path,
             "model_dir": model_dir,
+            "segmentation_devices": [str(slot["label"]) for slot in segmentation_device_slots],
+            "segmentation_max_concurrency": segmentation_max_concurrency,
             "stage_num_workers": stage_num_workers,
             "digitize_num_workers": digitize_num_workers,
             "profiling_enabled": profiling_enabled,
@@ -1228,13 +1368,13 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     segmentation_chunk_profiles: list[dict[str, Any]] = []
 
     def run_batched_segmentation() -> list[dict[str, Any]]:
-        chunk_profiles: list[dict[str, Any]] = []
         total_chunks = max(len(chunks), 1)
         total_images = int(len(staged_df))
-        completed_images_before_chunk = 0
+        chunk_jobs: list[dict[str, Any]] = []
         for part_id, chunk_df in enumerate(chunks):
             case_ids = chunk_df["record_id"].tolist()
             chunk_image_count = int(len(chunk_df))
+            slot = segmentation_device_slots[part_id % len(segmentation_device_slots)]
             command = build_segmentation_command(
                 staged_input_dir=staged_input_dir,
                 segmentation_workspace_dir=segmentation_workspace_dir,
@@ -1246,105 +1386,229 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                 checkpoint_name=checkpoint_name,
                 npp=npp,
                 nps=nps,
-                device=device,
+                device=str(slot["command_device"]),
                 num_parts=total_chunks,
                 part_id=part_id,
             )
-            tracker.update_stage(
-                "run_batched_segmentation",
-                detail={
-                    "progress": {
-                        "completed_chunks": part_id,
-                        "total_chunks": total_chunks,
-                        "completed_images": completed_images_before_chunk,
-                        "total_images": total_images,
-                        "current_chunk": {
-                            "part_id": part_id + 1,
-                            "image_count": chunk_image_count,
-                            "completed_images": 0,
-                        },
-                    }
-                },
-                message=(
-                    f"Segmentation chunk {part_id + 1}/{total_chunks} started "
-                    f"({chunk_image_count} images)"
-                ),
+            chunk_jobs.append(
+                {
+                    "part_id": part_id,
+                    "num_parts": total_chunks,
+                    "image_count": chunk_image_count,
+                    "case_ids": case_ids,
+                    "command": command,
+                    "device_label": str(slot["label"]),
+                    "env_overrides": dict(slot["env_overrides"]),
+                }
             )
-            gpu_before = query_gpu_snapshot(device) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
-            started = time.time()
+        resolved_segmentation_concurrency = max(
+            1,
+            min(segmentation_max_concurrency, len(segmentation_device_slots), len(chunk_jobs)),
+        )
+        chunk_profiles_by_part: dict[int, dict[str, Any]] = {}
 
-            def emit_chunk_progress() -> None:
-                detail, message = build_segmentation_progress_update(
-                    part_id=part_id,
-                    total_chunks=total_chunks,
-                    chunk_image_count=chunk_image_count,
-                    completed_chunk_images=count_completed_segmentation_masks(
-                        segmentation_workspace_dir,
-                        case_ids,
-                    ),
-                    completed_images_before_chunk=completed_images_before_chunk,
-                    total_images=total_images,
-                    elapsed_sec=time.time() - started,
-                )
+        if resolved_segmentation_concurrency == 1:
+            completed_images_before_chunk = 0
+            for job in chunk_jobs:
+                part_id = int(job["part_id"])
+                chunk_image_count = int(job["image_count"])
+                case_ids = list(job["case_ids"])
+                device_label = str(job["device_label"])
                 tracker.update_stage(
                     "run_batched_segmentation",
-                    detail=detail,
-                    message=message,
+                    detail={
+                        "progress": {
+                            "completed_chunks": part_id,
+                            "total_chunks": total_chunks,
+                            "completed_images": completed_images_before_chunk,
+                            "total_images": total_images,
+                            "current_chunk": {
+                                "part_id": part_id + 1,
+                                "image_count": chunk_image_count,
+                                "completed_images": 0,
+                                "device": device_label,
+                            },
+                        }
+                    },
+                    message=(
+                        f"Segmentation chunk {part_id + 1}/{total_chunks} started "
+                        f"({chunk_image_count} images on {device_label})"
+                    ),
                 )
+                started = time.time()
 
-            completed = run_command(
-                command,
-                cwd=project_root,
-                env=env,
-                check=False,
-                stream_output=True,
-                heartbeat_interval_sec=segmentation_progress_interval_sec,
-                heartbeat=emit_chunk_progress,
-            )
-            duration_sec = round(time.time() - started, 4)
-            gpu_after = query_gpu_snapshot(device) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
+                def emit_chunk_progress() -> None:
+                    detail, message = build_segmentation_progress_update(
+                        part_id=part_id,
+                        total_chunks=total_chunks,
+                        chunk_image_count=chunk_image_count,
+                        completed_chunk_images=count_completed_segmentation_masks(
+                            segmentation_workspace_dir,
+                            case_ids,
+                        ),
+                        completed_images_before_chunk=completed_images_before_chunk,
+                        total_images=total_images,
+                        elapsed_sec=time.time() - started,
+                    )
+                    detail["progress"]["current_chunk"]["device"] = device_label
+                    tracker.update_stage(
+                        "run_batched_segmentation",
+                        detail=detail,
+                        message=message,
+                    )
 
-            chunk_profile = {
-                "part_id": part_id,
-                "num_parts": total_chunks,
-                "image_count": chunk_image_count,
-                "case_ids": case_ids,
-                "command_text": shell_join(command),
-                "duration_sec": duration_sec,
-                "images_per_sec": round(chunk_image_count / duration_sec, 4) if duration_sec > 0 else None,
-                "returncode": int(completed.returncode),
-                "stdout_tail": (completed.stdout or "")[-2000:],
-                "stderr_tail": (completed.stderr or "")[-2000:],
-                "gpu_before": gpu_before,
-                "gpu_after": gpu_after,
-            }
-            chunk_profiles.append(chunk_profile)
-
-            tracker.update_stage(
-                "run_batched_segmentation",
-                detail={
-                    "progress": {
-                        "completed_chunks": part_id + 1,
-                        "total_chunks": total_chunks,
-                        "completed_images": completed_images_before_chunk + chunk_image_count,
-                        "total_images": total_images,
-                        "current_chunk": {
-                            "part_id": part_id + 1,
-                            "image_count": chunk_image_count,
-                            "completed_images": chunk_image_count,
-                        },
-                        "elapsed_sec": duration_sec,
-                    }
-                },
-                result={"latest_chunk": chunk_profile},
-                message=f"Segmentation chunk {part_id + 1}/{total_chunks} finished",
-            )
-            completed_images_before_chunk += chunk_image_count
-
-            if completed.returncode != 0 and not allow_failures:
-                raise RuntimeError(
-                    f"Batched segmentation failed for chunk {part_id} with return code {completed.returncode}."
+                chunk_profile = run_segmentation_chunk_job(
+                    job,
+                    cwd=project_root,
+                    env_base=env,
+                    profiling_enabled=profiling_enabled,
+                    profiling_mode=profiling_mode,
+                    stream_output=True,
+                    heartbeat_interval_sec=segmentation_progress_interval_sec,
+                    heartbeat=emit_chunk_progress,
                 )
+                chunk_profiles_by_part[part_id] = chunk_profile
+                tracker.update_stage(
+                    "run_batched_segmentation",
+                    detail={
+                        "progress": {
+                            "completed_chunks": part_id + 1,
+                            "total_chunks": total_chunks,
+                            "completed_images": completed_images_before_chunk + chunk_image_count,
+                            "total_images": total_images,
+                            "current_chunk": {
+                                "part_id": part_id + 1,
+                                "image_count": chunk_image_count,
+                                "completed_images": chunk_image_count,
+                                "device": device_label,
+                            },
+                            "elapsed_sec": chunk_profile["duration_sec"],
+                        }
+                    },
+                    result={"latest_chunk": chunk_profile},
+                    message=f"Segmentation chunk {part_id + 1}/{total_chunks} finished",
+                )
+                completed_images_before_chunk += chunk_image_count
+        else:
+            pending_jobs: deque[dict[str, Any]] = deque(chunk_jobs)
+            active_jobs_by_future: dict[Any, dict[str, Any]] = {}
+            started_at = time.time()
+            poll_timeout = segmentation_progress_interval_sec or 1.0
+
+            with ThreadPoolExecutor(max_workers=resolved_segmentation_concurrency) as executor:
+                while pending_jobs or active_jobs_by_future:
+                    while pending_jobs and len(active_jobs_by_future) < resolved_segmentation_concurrency:
+                        job = pending_jobs.popleft()
+                        part_id = int(job["part_id"])
+                        tracker.update_stage(
+                            "run_batched_segmentation",
+                            detail={
+                                "progress": {
+                                    "completed_chunks": len(chunk_profiles_by_part),
+                                    "total_chunks": total_chunks,
+                                    "completed_images": sum(
+                                        int(profile["image_count"])
+                                        for profile in chunk_profiles_by_part.values()
+                                        if int(profile["returncode"]) == 0
+                                    ),
+                                    "total_images": total_images,
+                                }
+                            },
+                            message=(
+                                f"Segmentation chunk {part_id + 1}/{total_chunks} started "
+                                f"({job['image_count']} images on {job['device_label']})"
+                            ),
+                        )
+                        future = executor.submit(
+                            run_segmentation_chunk_job,
+                            job,
+                            cwd=project_root,
+                            env_base=env,
+                            profiling_enabled=profiling_enabled,
+                            profiling_mode=profiling_mode,
+                            stream_output=False,
+                        )
+                        active_jobs_by_future[future] = job
+
+                    done, _ = wait(
+                        active_jobs_by_future.keys(),
+                        timeout=poll_timeout,
+                        return_when=FIRST_COMPLETED,
+                    )
+
+                    running_chunks = []
+                    completed_images = sum(
+                        int(profile["image_count"])
+                        for profile in chunk_profiles_by_part.values()
+                        if int(profile["returncode"]) == 0
+                    )
+                    for job in active_jobs_by_future.values():
+                        completed_chunk_images = count_completed_segmentation_masks(
+                            segmentation_workspace_dir,
+                            list(job["case_ids"]),
+                        )
+                        completed_images += completed_chunk_images
+                        running_chunks.append(
+                            {
+                                "part_id": int(job["part_id"]),
+                                "image_count": int(job["image_count"]),
+                                "completed_images": completed_chunk_images,
+                                "device": str(job["device_label"]),
+                            }
+                        )
+
+                    detail, message = build_parallel_segmentation_progress_update(
+                        total_chunks=total_chunks,
+                        completed_chunks=len(chunk_profiles_by_part),
+                        total_images=total_images,
+                        completed_images=completed_images,
+                        running_chunks=running_chunks,
+                        queued_chunks=len(pending_jobs),
+                        max_concurrency=resolved_segmentation_concurrency,
+                        elapsed_sec=time.time() - started_at,
+                    )
+                    tracker.update_stage(
+                        "run_batched_segmentation",
+                        detail=detail,
+                        message=message if not done else None,
+                    )
+
+                    for future in done:
+                        job = active_jobs_by_future.pop(future)
+                        chunk_profile = future.result()
+                        part_id = int(chunk_profile["part_id"])
+                        chunk_profiles_by_part[part_id] = chunk_profile
+                        tracker.update_stage(
+                            "run_batched_segmentation",
+                            detail={
+                                "progress": {
+                                    "completed_chunks": len(chunk_profiles_by_part),
+                                    "total_chunks": total_chunks,
+                                    "completed_images": sum(
+                                        int(profile["image_count"])
+                                        for profile in chunk_profiles_by_part.values()
+                                        if int(profile["returncode"]) == 0
+                                    ),
+                                    "total_images": total_images,
+                                    "last_completed_chunk": {
+                                        "part_id": part_id + 1,
+                                        "image_count": int(job["image_count"]),
+                                        "device": str(job["device_label"]),
+                                    },
+                                }
+                            },
+                            result={"latest_chunk": chunk_profile},
+                            message=(
+                                f"Segmentation chunk {part_id + 1}/{total_chunks} finished "
+                                f"on {job['device_label']}"
+                            ),
+                        )
+
+        chunk_profiles = [chunk_profiles_by_part[index] for index in sorted(chunk_profiles_by_part)]
+        failed_chunks = [profile for profile in chunk_profiles if int(profile["returncode"]) != 0]
+        if failed_chunks and not allow_failures:
+            failed_ids = ", ".join(str(int(profile["part_id"]) + 1) for profile in failed_chunks)
+            raise RuntimeError(f"Batched segmentation failed for chunk(s): {failed_ids}.")
 
         successful_chunks = [profile for profile in chunk_profiles if profile["returncode"] == 0]
         if not successful_chunks:
@@ -1354,7 +1618,13 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     segmentation_chunk_profiles = tracker.run_stage(
         "run_batched_segmentation",
         run_batched_segmentation,
-        detail={"dataset_name": dataset_name, "trainer_name": trainer_name, "configuration": configuration},
+        detail={
+            "dataset_name": dataset_name,
+            "trainer_name": trainer_name,
+            "configuration": configuration,
+            "segmentation_devices": [str(slot["label"]) for slot in segmentation_device_slots],
+            "segmentation_max_concurrency": segmentation_max_concurrency,
+        },
     )
 
     postprocess_profiles: list[dict[str, Any]] = []
