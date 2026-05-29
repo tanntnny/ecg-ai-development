@@ -157,7 +157,12 @@ def compute_batch_preflight_table(
                 "check": "nnunet_predict_available",
                 "ok": nnunet_predict_command is not None,
                 "value": shell_join(nnunet_predict_command) if nnunet_predict_command is not None else "missing",
-                "detail": "Uses nnUNetv2_predict when on PATH, otherwise falls back to `python -m nnunetv2.inference.predict_from_raw_data`.",
+                "detail": (
+                    "Uses nnUNetv2_predict when on PATH, otherwise falls back to "
+                    "`python -m nnunetv2.inference.predict_from_raw_data`. "
+                    "If missing, run `uv sync` in the repo checkout or install the vendored "
+                    "`external/ECG-Digitiser/nnUNet` package into the active environment."
+                ),
             },
         ]
     )
@@ -424,7 +429,11 @@ def build_segmentation_command(
 ) -> list[str]:
     command_prefix = resolve_nnunet_predict_command()
     if command_prefix is None:
-        raise RuntimeError("nnU-Net predictor is unavailable: neither `nnUNetv2_predict` nor the Python module entrypoint could be resolved.")
+        raise RuntimeError(
+            "nnU-Net predictor is unavailable: neither `nnUNetv2_predict` nor the Python module "
+            "entrypoint could be resolved. Run `uv sync` in this checkout, or install the vendored "
+            "`external/ECG-Digitiser/nnUNet` package into the active environment."
+        )
     command: list[str] = [
         *command_prefix,
         "-d",

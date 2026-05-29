@@ -4,6 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
+: "${USE_LEGACY_PIP:=0}"
+: "${UV_SYNC_ARGS:=}"
 : "${PYTHON_BIN:=python3}"
 : "${ENABLE_MODULES:=0}"
 : "${ENABLE_CONDA:=0}"
@@ -18,6 +20,31 @@ source "$REPO_ROOT/scripts/slurm/common.sh"
 source "$REPO_ROOT/scripts/slurm/hf.sh"
 
 cd "$REPO_ROOT"
+
+if [[ "$USE_LEGACY_PIP" != "1" ]]; then
+  if ! command -v uv >/dev/null 2>&1; then
+    echo "uv is not installed or not on PATH. Install uv first, or rerun with USE_LEGACY_PIP=1." >&2
+    exit 1
+  fi
+
+  sync_cmd=(uv sync)
+  if [[ -n "$UV_SYNC_ARGS" ]]; then
+    # shellcheck disable=SC2206
+    extra_args=($UV_SYNC_ARGS)
+    sync_cmd+=("${extra_args[@]}")
+  fi
+
+  echo "Using uv: $(uv --version)"
+  echo "Running: ${sync_cmd[*]}"
+  "${sync_cmd[@]}"
+
+  echo
+  echo "Installed Python dependencies with uv."
+  echo "Recommended verification:"
+  echo "  uv run python src/main.py --help"
+  echo "  uv run pytest -q"
+  exit 0
+fi
 
 requirement_args=()
 if [[ "$INSTALL_ROOT_REQUIREMENTS" == "1" ]]; then

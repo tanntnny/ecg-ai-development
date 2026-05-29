@@ -9,34 +9,57 @@ description = "A flat, typed ECG AI research repository based on ai-research-tem
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+  "hydra-core==1.3.2",
   "hydra-zen>=0.14.0",
+  "kaggle>=1.6.17",
   "lightning>=2.2.0",
+  "matplotlib>=3.8.4",
+  "nnunetv2",
   "numpy>=1.26.4,<2.0",
+  "opencv-python-headless>=4.9.0.80",
+  "openpyxl>=3.1.0",
+  "pandas>=2.2.2",
+  "pillow>=10.3.0",
   "PyYAML>=6.0.1",
   "rich>=13.7",
+  "rootutils",
+  "scikit-learn>=1.4.2",
+  "scipy>=1.13.0",
+  "tomli; python_version < '3.11'",
   "torch>=2.2.0",
   "torchmetrics>=0.11.4",
   "torchvision>=0.17.0",
+  "tqdm>=4.66.1",
   "typer>=0.12.0",
+  "wfdb>=4.1.2",
 ]
 
 [project.optional-dependencies]
 deepspeed = ["deepspeed>=0.14.0"]
-notebooks = ["ipykernel>=6.0", "matplotlib>=3.8"]
+notebooks = ["ipykernel>=6.0"]
+
+[dependency-groups]
 dev = [
+  "pre-commit>=3.0",
   "pytest>=8.0",
   "ruff>=0.6.0",
 ]
 
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.uv.sources]
+nnunetv2 = { path = "external/ECG-Digitiser/nnUNet", editable = true }
+
 [tool.setuptools]
-py-modules = ["main", "slurm"]
+py-modules = ["main", "slurm", "ecg_digitiser_helper", "hybrid_ecg_digitiser"]
 
 [tool.setuptools.package-dir]
 "" = "src"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["data*", "engines*", "models*", "utils*"]
+include = ["data*", "engines*", "evals*", "inferences*", "models*", "pipeline*", "utils*"]
 
 [tool.pytest.ini_options]
 addopts = [

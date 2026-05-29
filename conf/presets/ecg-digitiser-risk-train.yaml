@@ -55,7 +55,7 @@ train:
     precision: 32-true
     monitor: val/score
     monitor_mode: max
-    early_stopping_patience: null
+    early_stopping_patience: 5
     early_stopping_min_delta: 0.002
     strategy:
       name: auto

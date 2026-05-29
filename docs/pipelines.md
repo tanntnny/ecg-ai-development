@@ -62,5 +62,5 @@ These are not user-facing stage names, but they are part of the preparation laye
 ## Recommended Usage
 
 - Use YAML presets in `conf/presets/`.
-- Run lifecycle stages through `python src/main.py ...`.
+- Run lifecycle stages through `uv run python src/main.py ...`.
 - Treat `src/pipeline/` as implementation detail unless you are developing or debugging the preparation stack.

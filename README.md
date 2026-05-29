@@ -5,26 +5,30 @@ This repo follows the `external/ai-research-template` contract: one YAML preset 
 ## Setup
 
 ```bash
-pip install -r requirements.txt
+git submodule update --init --recursive
+uv sync
 ```
 
-Optional editable install:
+Optional extras:
 
 ```bash
-pip install -e ".[dev]"
+uv sync --extra notebooks
+uv sync --extra deepspeed
 ```
 
 ## CLI
 
 ```bash
-python src/main.py download --preset conf/presets/ecg-digitiser-download.yaml
-python src/main.py prepare --preset conf/presets/ecg-digitiser-prepare-smoke.yaml
-python src/main.py train --preset conf/presets/ecg-digitiser-train-smoke.yaml
-python src/main.py eval --preset conf/presets/ecg-digitiser-nnunet.yaml
-python src/main.py inference --preset conf/presets/ecg-digitiser-infer-batch.yaml
-python src/main.py submit train --preset conf/presets/ecg-digitiser-train-smoke.yaml --dry-run
-python src/main.py log --extension out,err --name-include ecg-digitiser
+uv run python src/main.py download --preset conf/presets/ecg-digitiser-download.yaml
+uv run python src/main.py prepare --preset conf/presets/ecg-digitiser-prepare-smoke.yaml
+uv run python src/main.py train --preset conf/presets/ecg-digitiser-train-smoke.yaml
+uv run python src/main.py eval --preset conf/presets/ecg-digitiser-nnunet.yaml
+uv run python src/main.py inference --preset conf/presets/ecg-digitiser-infer-batch.yaml
+uv run python src/main.py submit train --preset conf/presets/ecg-digitiser-train-smoke.yaml --dry-run
+uv run python src/main.py log --extension out,err --name-include ecg-digitiser
 ```
+
+Slurm jobs use the repo-local `.venv/bin/python` by default. Run `uv sync` in the cluster checkout before submitting, or explicitly opt into conda with `ENABLE_CONDA=1`.
 
 There is no supported `pipeline` or `run` command, no TOML preset interface, and no ad hoc CLI config override interface. Edit the YAML preset when an experiment changes.
 

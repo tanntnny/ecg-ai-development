@@ -1,6 +1,6 @@
 # Experiments
 
-This repository treats every YAML preset in `conf/presets/` as a full experiment contract. Run stages through `python src/main.py <stage> --preset <preset>`.
+This repository treats every YAML preset in `conf/presets/` as a full experiment contract. Run stages through `uv run python src/main.py <stage> --preset <preset>`.
 
 ## ECG-Digitiser Presets
 
@@ -45,4 +45,4 @@ This repository treats every YAML preset in `conf/presets/` as a full experiment
 
 - There is no supported monolithic `pipeline` or `run` command in the main CLI. Run `download`, `prepare`, `train`, `eval`, or `inference` explicitly through `src/main.py`.
 - Some presets are preparation-only contracts. Others expect preparation artifacts to already exist before `train`.
-- Slurm submission uses the same preset via `python src/main.py submit <stage> --preset ...`.
+- Slurm submission uses the same preset via `uv run python src/main.py submit <stage> --preset ...`.

@@ -3,7 +3,7 @@
 The supported interface is:
 
 ```bash
-python src/main.py <stage> --preset conf/presets/<id>.yaml
+uv run python src/main.py <stage> --preset conf/presets/<id>.yaml
 ```
 
 Supported stages are `download`, `prepare`, `train`, `eval`, `inference`, `submit`, and `log`.
