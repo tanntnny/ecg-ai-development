@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fnmatch
 import time
 from pathlib import Path
 
@@ -14,7 +13,6 @@ from utils.rich import console
 def show_logs(
     log_dir: Path,
     extensions: str,
-    name_pattern: str | None,
     name_include: str | None,
     name_exclude: str | None,
     tail: int,
@@ -27,15 +25,12 @@ def show_logs(
         return
 
     if watch:
-        with Live(
-            _render(log_dir, extension_set, name_pattern, name_include, name_exclude, tail),
-            refresh_per_second=2,
-        ) as live:
+        with Live(_render(log_dir, extension_set, name_include, name_exclude, tail), refresh_per_second=2) as live:
             while True:
                 time.sleep(1)
-                live.update(_render(log_dir, extension_set, name_pattern, name_include, name_exclude, tail))
+                live.update(_render(log_dir, extension_set, name_include, name_exclude, tail))
     else:
-        console.print(_render(log_dir, extension_set, name_pattern, name_include, name_exclude, tail))
+        console.print(_render(log_dir, extension_set, name_include, name_exclude, tail))
 
 
 def _parse_extensions(extensions: str) -> set[str]:
@@ -45,7 +40,6 @@ def _parse_extensions(extensions: str) -> set[str]:
 def _matching_logs(
     log_dir: Path,
     extensions: set[str],
-    name_pattern: str | None,
     name_include: str | None,
     name_exclude: str | None,
 ) -> list[Path]:
@@ -54,8 +48,6 @@ def _matching_logs(
         if not path.is_file():
             continue
         if extensions and path.suffix.lstrip(".") not in extensions:
-            continue
-        if name_pattern and not fnmatch.fnmatch(path.name, name_pattern):
             continue
         if name_include and name_include not in path.name:
             continue
@@ -68,12 +60,11 @@ def _matching_logs(
 def _render(
     log_dir: Path,
     extensions: set[str],
-    name_pattern: str | None,
     name_include: str | None,
     name_exclude: str | None,
     tail: int,
 ):
-    files = _matching_logs(log_dir, extensions, name_pattern, name_include, name_exclude)
+    files = _matching_logs(log_dir, extensions, name_include, name_exclude)
     if not files:
         table = Table(title=f"Logs in {log_dir}")
         table.add_column("Status")

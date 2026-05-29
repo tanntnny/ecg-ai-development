@@ -11,6 +11,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import subprocess
 import sys
 import threading
@@ -48,6 +49,12 @@ def discover_log_files(log_dir: Path, pattern: str | None = None) -> list[LogFil
     return files
 
 
+def filter_log_files(files: list[LogFile], name_pattern: str | None = None) -> list[LogFile]:
+    if not name_pattern:
+        return files
+    return [item for item in files if fnmatch.fnmatch(item.path.name, name_pattern)]
+
+
 def format_bytes(size: int) -> str:
     units = ["B", "KB", "MB", "GB", "TB"]
     value = float(size)
@@ -62,7 +69,7 @@ def format_bytes(size: int) -> str:
 
 def command_latest(args: argparse.Namespace) -> int:
     log_dir = Path(args.dir)
-    files = discover_log_files(log_dir, args.pattern)
+    files = filter_log_files(discover_log_files(log_dir, args.pattern), args.name)
 
     if not log_dir.exists() or not log_dir.is_dir():
         print(f"Error: log directory does not exist: {log_dir}", file=sys.stderr)
@@ -82,7 +89,7 @@ def command_latest(args: argparse.Namespace) -> int:
 
 def command_tail(args: argparse.Namespace) -> int:
     log_dir = Path(args.dir)
-    files = discover_log_files(log_dir, args.pattern)
+    files = filter_log_files(discover_log_files(log_dir, args.pattern), args.name)
 
     if not log_dir.exists() or not log_dir.is_dir():
         print(f"Error: log directory does not exist: {log_dir}", file=sys.stderr)
@@ -117,7 +124,7 @@ def command_monitor(args: argparse.Namespace) -> int:
         return 2
 
     def latest_matching_path(pattern: str) -> Path | None:
-        files = discover_log_files(log_dir, pattern)
+        files = filter_log_files(discover_log_files(log_dir, pattern), args.name)
         if not files:
             return None
         return files[0].path
@@ -210,6 +217,11 @@ def add_common_options(parser: argparse.ArgumentParser, include_pattern: bool = 
             default=None,
             help='glob pattern to filter logs, e.g. "*.log"',
         )
+    parser.add_argument(
+        "--name",
+        default=None,
+        help="shell-style filename pattern, e.g. '*5812578*'",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:

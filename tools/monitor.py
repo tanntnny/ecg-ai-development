@@ -18,21 +18,29 @@ from datetime import datetime
 from pathlib import Path
 import time
 
-from tools import logs
+try:
+    from tools import logs
+except ModuleNotFoundError:
+    import logs
 
 
 def _normalize_ext(ext: str) -> str:
     return ext if ext.startswith(".") else f".{ext}"
 
 
-def _discover_with_exts(log_dir: Path, exts: list[str]) -> list[logs.LogFile]:
-    files = logs.discover_log_files(log_dir)
+def _discover_with_exts(log_dir: Path, exts: list[str], name_pattern: str | None = None) -> list[logs.LogFile]:
+    files = logs.filter_log_files(logs.discover_log_files(log_dir), name_pattern)
     normalized_exts = {_normalize_ext(ext) for ext in exts}
     return [item for item in files if item.path.suffix in normalized_exts]
 
 
-def _select_latest_files(log_dir: Path, exts: list[str] | None, n: int) -> list[logs.LogFile]:
-    files = logs.discover_log_files(log_dir)
+def _select_latest_files(
+    log_dir: Path,
+    exts: list[str] | None,
+    n: int,
+    name_pattern: str | None = None,
+) -> list[logs.LogFile]:
+    files = logs.filter_log_files(logs.discover_log_files(log_dir), name_pattern)
     if exts is None:
         return files[:n]
 
@@ -84,7 +92,7 @@ def _render_selected_files(
 def _watch_selected_files(args: argparse.Namespace, log_dir: Path) -> int:
     try:
         while True:
-            selected = _select_latest_files(log_dir, args.ext, args.n)
+            selected = _select_latest_files(log_dir, args.ext, args.n, args.name)
             os.system("clear")
             print(
                 f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] "
@@ -120,7 +128,7 @@ def _print_selected_files(args: argparse.Namespace) -> int:
     if args.watch:
         return _watch_selected_files(args, log_dir)
 
-    files = _select_latest_files(log_dir, args.ext, args.n)
+    files = _select_latest_files(log_dir, args.ext, args.n, args.name)
     if not files:
         print(f"No files found in {log_dir}")
         return 0
