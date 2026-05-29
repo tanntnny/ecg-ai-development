@@ -32,8 +32,10 @@ inference:
   name: ecg_digitiser_batch
   params:
     input_image_dir: data/extracted-ecg-v2/raw/images
+    run_input_dir: data/extracted-ecg-v2/preprocessed/images
     work_dir: outputs/ecg-digitiser-infer-batch
     model_dir: outputs/ecg-digitiser-train-tiny/model
+    prepare_num_workers: 8
     allow_failures: true
     profiling_enabled: true
     postprocess_mode: viterbi_trace

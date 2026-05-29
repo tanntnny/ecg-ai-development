@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import importlib.util
 import json
 import math
@@ -353,13 +355,18 @@ def stage_selected_inputs(
     run_input_dir: Path,
     allow_failures: bool,
     helper_module: ModuleType,
+    max_workers: int,
+    progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
 ) -> pd.DataFrame:
     if run_input_dir.exists():
         shutil.rmtree(run_input_dir)
     run_input_dir.mkdir(parents=True, exist_ok=True)
 
-    rows: list[dict[str, Any]] = []
-    for index, row in enumerate(inventory_df.to_dict("records")):
+    total_rows = len(inventory_df)
+    if total_rows == 0:
+        raise RuntimeError("No input images were provided for staging.")
+
+    def stage_single_input(index: int, row: dict[str, Any]) -> dict[str, Any]:
         source_path = Path(str(row["source_path"]))
         case_id = build_case_id(index, str(row["image_stem"]))
         staged_name = f"{case_id}_0000.png"
@@ -369,13 +376,14 @@ def stage_selected_inputs(
             "record_id": case_id,
             "staged_image_name": staged_name,
             "staged_input_path": str(staged_path),
+            "staging_index": index,
             "rotation_angle_deg": None,
             "status": "pending",
             "error": None,
         }
         try:
-            image = Image.open(source_path)
-            image_tensor = pil_rgb_to_tensor(image)
+            with Image.open(source_path) as image:
+                image_tensor = pil_rgb_to_tensor(image)
             rotation_angle = float(
                 helper_module.get_rotation_angle(
                     image_tensor.permute(1, 2, 0).numpy().astype(np.uint8)
@@ -393,9 +401,28 @@ def stage_selected_inputs(
             record["error"] = str(exc)
             if not allow_failures:
                 raise
-        rows.append(record)
+        return record
 
+    rows_by_index: dict[int, dict[str, Any]] = {}
+    completed_count = 0
+    worker_count = max(1, min(int(max_workers), total_rows))
+
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        futures = {
+            executor.submit(stage_single_input, index, row): index
+            for index, row in enumerate(inventory_df.to_dict("records"))
+        }
+        for future in as_completed(futures):
+            record = future.result()
+            rows_by_index[int(record["staging_index"])] = record
+            completed_count += 1
+            if progress_callback is not None:
+                progress_callback(completed_count, total_rows, record)
+
+    rows = [rows_by_index[index] for index in sorted(rows_by_index)]
     manifest_df = pd.DataFrame(rows)
+    if "staging_index" in manifest_df.columns:
+        manifest_df = manifest_df.drop(columns=["staging_index"])
     staged_count = int((manifest_df["status"] == "staged").sum()) if not manifest_df.empty else 0
     if staged_count == 0:
         raise RuntimeError("No images were successfully staged for batched inference.")
@@ -869,6 +896,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     hybrid_refiner_checkpoint = normalize_path(cfg.get("hybrid_refiner_checkpoint"), project_root)
 
     staged_input_dir = normalize_path(cfg.get("run_input_dir"), project_root) or (work_dir / "input").resolve()
+    prepare_num_workers = max(1, int(cfg.get("prepare_num_workers", os.cpu_count() or 1)))
     segmentation_workspace_dir = (work_dir / "segmentation_workspace").resolve()
     raw_mask_dir = (work_dir / "segmentation_raw").resolve()
     overlay_dir = (work_dir / "segmentation_overlay").resolve()
@@ -906,6 +934,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Helper Module", helper_module_path),
             ("Model Dir", model_dir),
             ("Work Dir", work_dir),
+            ("Prepared Image Dir", staged_input_dir),
+            ("Prepare Workers", prepare_num_workers),
             ("Images Per Chunk", images_per_chunk),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
             ("Postprocess Mode", postprocess_mode),
@@ -977,8 +1007,24 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             run_input_dir=staged_input_dir,
             allow_failures=allow_failures,
             helper_module=helper_module,
+            max_workers=prepare_num_workers,
+            progress_callback=lambda completed, total, record: tracker.update_stage(
+                "stage_selected_inputs",
+                detail={
+                    "progress": {
+                        "prepared_images": completed,
+                        "total_images": total,
+                    }
+                },
+                result={"latest_record": record},
+                message=(
+                    f"Prepared {completed}/{total} images"
+                    if total <= 20 or completed == total or completed % 25 == 0
+                    else None
+                ),
+            ),
         ),
-        detail={"run_input_dir": staged_input_dir},
+        detail={"run_input_dir": staged_input_dir, "prepare_num_workers": prepare_num_workers},
     )
 
     staged_df = staging_manifest_df[staging_manifest_df["status"] == "staged"].copy().reset_index(drop=True)

@@ -29,10 +29,12 @@ inference:
   name: ecg_digitiser_batch
   params:
     input_image_dir: data/extracted-ecg-v2/raw/images-smoke
+    run_input_dir: data/extracted-ecg-v2/preprocessed/images-smoke
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
     model_dir: outputs/ecg-digitiser-train-tiny/model
     max_iters: 1
     images_per_chunk: 1
+    prepare_num_workers: 1
     allow_failures: false
     profiling_enabled: false
     device: cpu
