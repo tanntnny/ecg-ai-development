@@ -42,6 +42,7 @@ inference:
     max_iters: 1
     images_per_chunk: 1
     prepared_inputs: true
+    digitize_num_workers: 1
     allow_failures: false
     profiling_enabled: false
     device: cpu

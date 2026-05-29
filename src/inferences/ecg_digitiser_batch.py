@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import ModuleType
@@ -57,6 +58,9 @@ from src.pipeline.ecg_digitiser_support import (
     write_json,
 )
 from src.pipeline.segmentation_trace import build_trace_config, extract_waveforms_from_segmentation_mask
+
+
+_SEGMENTATION_OVERLAY_LOCK = threading.Lock()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -585,6 +589,16 @@ def save_segmentation_overlay(image_tensor: torch.Tensor, mask_tensor: torch.Ten
     plt.close(fig)
 
 
+def _save_segmentation_overlay_threadsafe(
+    image_tensor: torch.Tensor,
+    mask_tensor: torch.Tensor,
+    output_path: Path,
+) -> None:
+    # Matplotlib figure creation is not reliably thread-safe.
+    with _SEGMENTATION_OVERLAY_LOCK:
+        save_segmentation_overlay(image_tensor, mask_tensor, output_path)
+
+
 def build_signal_values_from_prediction(
     rotated_image: torch.Tensor,
     mask_tensor: torch.Tensor,
@@ -782,7 +796,7 @@ def process_prediction_row(
     mask_tensor = grayscale_to_tensor(Image.open(public_mask_path))
 
     def process_case() -> tuple[np.ndarray, list[str], str | None, str | None]:
-        save_segmentation_overlay(rotated_image, mask_tensor, overlay_path)
+        _save_segmentation_overlay_threadsafe(rotated_image, mask_tensor, overlay_path)
         trace_metadata_path: str | None = None
         if postprocess_mode == "viterbi_trace":
             traced_signal_values, trace_metadata = extract_waveforms_from_segmentation_mask(
@@ -933,6 +947,93 @@ def save_run_artifacts(
     write_json(work_dir / "run_summary.json", summary)
 
 
+def digitize_prediction_rows(
+    staged_df: pd.DataFrame,
+    *,
+    helper_module: ModuleType,
+    segmentation_workspace_dir: Path,
+    raw_mask_dir: Path,
+    overlay_dir: Path,
+    digitized_dir: Path,
+    hybrid_metadata_dir: Path | None,
+    trace_metadata_dir: Path | None,
+    hybrid_bundle: dict[str, Any] | None,
+    postprocess_mode: str,
+    trace_cfg: dict[str, Any],
+    profiling_mode: str,
+    profiler_trace_dir: Path,
+    profiling_enabled: bool,
+    torch_profiler_max_images: int,
+    allow_failures: bool,
+    max_workers: int = 1,
+    progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
+) -> list[dict[str, Any]]:
+    total_rows = len(staged_df)
+    if total_rows == 0:
+        raise RuntimeError("No staged predictions are available for digitization.")
+
+    worker_count = max(1, min(int(max_workers), total_rows))
+    completed_count = 0
+    rows_by_index: dict[int, dict[str, Any]] = {}
+
+    def digitize_single_prediction(index: int, row: dict[str, Any]) -> dict[str, Any]:
+        started = time.time()
+        try:
+            result = process_prediction_row(
+                row,
+                helper_module=helper_module,
+                segmentation_workspace_dir=segmentation_workspace_dir,
+                raw_mask_dir=raw_mask_dir,
+                overlay_dir=overlay_dir,
+                digitized_dir=digitized_dir,
+                hybrid_metadata_dir=hybrid_metadata_dir,
+                trace_metadata_dir=trace_metadata_dir,
+                hybrid_bundle=hybrid_bundle,
+                postprocess_mode=postprocess_mode,
+                trace_cfg=trace_cfg,
+                profiling_mode=profiling_mode,
+                profiler_trace_dir=profiler_trace_dir,
+                enable_torch_profiler=(
+                    profiling_enabled
+                    and profiling_mode == "torch"
+                    and worker_count == 1
+                    and index <= torch_profiler_max_images
+                ),
+            )
+            result["status"] = "completed"
+            result["duration_sec"] = round(time.time() - started, 4)
+        except Exception as exc:
+            if not allow_failures:
+                raise
+            result = {
+                "record_id": str(row["record_id"]),
+                "status": "failed",
+                "duration_sec": round(time.time() - started, 4),
+                "error": str(exc),
+            }
+        result["row_index"] = index
+        return result
+
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        futures = {
+            executor.submit(digitize_single_prediction, index, row): index
+            for index, row in enumerate(staged_df.to_dict("records"), start=1)
+        }
+        for future in as_completed(futures):
+            result = future.result()
+            row_index = int(result.pop("row_index"))
+            rows_by_index[row_index] = result
+            completed_count += 1
+            if progress_callback is not None:
+                progress_callback(completed_count, total_rows, result)
+
+    profiles = [rows_by_index[index] for index in range(1, total_rows + 1)]
+    successful = [profile for profile in profiles if profile["status"] == "completed"]
+    if not successful:
+        raise RuntimeError("No predictions were successfully digitized.")
+    return profiles
+
+
 def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) -> None:
     console = console or Console()
     project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
@@ -957,6 +1058,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     npp = int(cfg.get("npp", 3))
     nps = int(cfg.get("nps", 3))
     images_per_chunk = int(cfg.get("images_per_chunk", -1))
+    stage_num_workers = max(1, int(cfg.get("stage_num_workers", 1)))
+    digitize_num_workers = max(1, int(cfg.get("digitize_num_workers", 1)))
     prepared_inputs = bool(cfg.get("prepared_inputs", False))
     allow_failures = bool(cfg.get("allow_failures", True))
     profiling_enabled = bool(cfg.get("profiling_enabled", True))
@@ -1010,6 +1113,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Prepared Image Dir", staged_input_dir),
             ("Prepared Inputs", prepared_inputs),
             ("Images Per Chunk", images_per_chunk),
+            ("Stage Workers", stage_num_workers),
+            ("Digitize Workers", digitize_num_workers),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
             ("Postprocess Mode", postprocess_mode),
             ("Hybrid Refiner", hybrid_refiner_checkpoint or "disabled"),
@@ -1034,6 +1139,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "repo_dir": repo_dir,
             "helper_module_path": helper_module_path,
             "model_dir": model_dir,
+            "stage_num_workers": stage_num_workers,
+            "digitize_num_workers": digitize_num_workers,
             "profiling_enabled": profiling_enabled,
             "profiling_mode": profiling_mode,
             "postprocess_mode": postprocess_mode,
@@ -1080,24 +1187,28 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             run_input_dir=staged_input_dir,
             allow_failures=allow_failures,
             helper_module=helper_module,
+            max_workers=stage_num_workers,
             prepared_inputs=prepared_inputs,
-            progress_callback=lambda completed, total, record: tracker.update_stage(
+            progress_callback=lambda completed, total, _record: tracker.update_stage(
                 "stage_selected_inputs",
                 detail={
                     "progress": {
-                        "selected_images": completed,
+                        "prepared_images": completed,
                         "total_images": total,
                     }
                 },
-                result={"latest_record": record},
                 message=(
-                    f"Selected {completed}/{total} prepared images"
+                    f"Prepared {completed}/{total} images"
                     if total <= 20 or completed == total or completed % 25 == 0
                     else None
                 ),
             ),
         ),
-        detail={"run_input_dir": staged_input_dir, "prepared_inputs": prepared_inputs},
+        detail={
+            "run_input_dir": staged_input_dir,
+            "prepared_inputs": prepared_inputs,
+            "stage_num_workers": stage_num_workers,
+        },
     )
 
     staged_df = staging_manifest_df[staging_manifest_df["status"] == "staged"].copy().reset_index(drop=True)
@@ -1249,60 +1360,44 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     postprocess_profiles: list[dict[str, Any]] = []
 
     def digitize_predictions() -> list[dict[str, Any]]:
-        profiles: list[dict[str, Any]] = []
-        total_rows = len(staged_df)
-        for index, row in enumerate(staged_df.to_dict("records"), start=1):
-            started = time.time()
-            try:
-                result = process_prediction_row(
-                    row,
-                    helper_module=helper_module,
-                    segmentation_workspace_dir=segmentation_workspace_dir,
-                    raw_mask_dir=raw_mask_dir,
-                    overlay_dir=overlay_dir,
-                    digitized_dir=digitized_dir,
-                    hybrid_metadata_dir=hybrid_metadata_dir if hybrid_bundle is not None else None,
-                    trace_metadata_dir=trace_metadata_dir if postprocess_mode == "viterbi_trace" else None,
-                    hybrid_bundle=hybrid_bundle,
-                    postprocess_mode=postprocess_mode,
-                    trace_cfg=trace_cfg,
-                    profiling_mode=profiling_mode,
-                    profiler_trace_dir=profiler_trace_dir,
-                    enable_torch_profiler=profiling_enabled and profiling_mode == "torch" and index <= int(cfg.get("torch_profiler_max_images", 4)),
-                )
-                result["status"] = "completed"
-                result["duration_sec"] = round(time.time() - started, 4)
-            except Exception as exc:
-                result = {
-                    "record_id": str(row["record_id"]),
-                    "status": "failed",
-                    "duration_sec": round(time.time() - started, 4),
-                    "error": str(exc),
-                }
-                if not allow_failures:
-                    raise
-            profiles.append(result)
-            tracker.update_stage(
+        return digitize_prediction_rows(
+            staged_df,
+            helper_module=helper_module,
+            segmentation_workspace_dir=segmentation_workspace_dir,
+            raw_mask_dir=raw_mask_dir,
+            overlay_dir=overlay_dir,
+            digitized_dir=digitized_dir,
+            hybrid_metadata_dir=hybrid_metadata_dir if hybrid_bundle is not None else None,
+            trace_metadata_dir=trace_metadata_dir if postprocess_mode == "viterbi_trace" else None,
+            hybrid_bundle=hybrid_bundle,
+            postprocess_mode=postprocess_mode,
+            trace_cfg=trace_cfg,
+            profiling_mode=profiling_mode,
+            profiler_trace_dir=profiler_trace_dir,
+            profiling_enabled=profiling_enabled,
+            torch_profiler_max_images=int(cfg.get("torch_profiler_max_images", 4)),
+            allow_failures=allow_failures,
+            max_workers=digitize_num_workers,
+            progress_callback=lambda completed, total, _result: tracker.update_stage(
                 "digitize_predictions",
                 detail={
                     "progress": {
-                        "processed_images": index,
-                        "total_images": total_rows,
+                        "processed_images": completed,
+                        "total_images": total,
                     }
                 },
-                result={"latest_record": result},
-                message=f"Digitized {index}/{total_rows} images",
-            )
-
-        successful = [profile for profile in profiles if profile["status"] == "completed"]
-        if not successful:
-            raise RuntimeError("No predictions were successfully digitized.")
-        return profiles
+                message=f"Digitized {completed}/{total} images",
+            ),
+        )
 
     postprocess_profiles = tracker.run_stage(
         "digitize_predictions",
         digitize_predictions,
-        detail={"segmentation_workspace_dir": segmentation_workspace_dir, "digitized_dir": digitized_dir},
+        detail={
+            "segmentation_workspace_dir": segmentation_workspace_dir,
+            "digitized_dir": digitized_dir,
+            "digitize_num_workers": digitize_num_workers,
+        },
     )
 
     output_inventory_df = tracker.run_stage(

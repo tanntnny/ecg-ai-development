@@ -185,3 +185,63 @@ def test_build_segmentation_progress_update_reports_running_progress() -> None:
         }
     }
     assert message == "Segmentation chunk 1/3 running: 47/100 masks written (61s elapsed)"
+
+
+def test_digitize_prediction_rows_reports_count_progress_and_preserves_row_order(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    staged_df = pd.DataFrame(
+        [
+            {"record_id": "case-a", "staged_input_path": str(tmp_path / "case-a.png")},
+            {"record_id": "case-b", "staged_input_path": str(tmp_path / "case-b.png")},
+            {"record_id": "case-c", "staged_input_path": str(tmp_path / "case-c.png")},
+        ]
+    )
+    progress_updates: list[tuple[int, int, str]] = []
+
+    def fake_process_prediction_row(row: dict[str, str], **_: object) -> dict[str, object]:
+        record_id = str(row["record_id"])
+        sleep_by_record = {
+            "case-a": 0.03,
+            "case-b": 0.01,
+            "case-c": 0.02,
+        }
+        import time
+
+        time.sleep(sleep_by_record[record_id])
+        return {
+            "record_id": record_id,
+            "digitized_dat_path": f"/tmp/{record_id}.dat",
+            "digitized_hea_path": f"/tmp/{record_id}.hea",
+            "signal_shape": [100, 12],
+        }
+
+    monkeypatch.setattr(batch_module, "process_prediction_row", fake_process_prediction_row)
+
+    profiles = batch_module.digitize_prediction_rows(
+        staged_df,
+        helper_module=SimpleNamespace(),
+        segmentation_workspace_dir=tmp_path / "segmentation-workspace",
+        raw_mask_dir=tmp_path / "segmentation-raw",
+        overlay_dir=tmp_path / "segmentation-overlay",
+        digitized_dir=tmp_path / "digitized",
+        hybrid_metadata_dir=None,
+        trace_metadata_dir=None,
+        hybrid_bundle=None,
+        postprocess_mode="viterbi_trace",
+        trace_cfg={},
+        profiling_mode="stage+gpu",
+        profiler_trace_dir=tmp_path / "profiler-traces",
+        profiling_enabled=False,
+        torch_profiler_max_images=4,
+        allow_failures=False,
+        max_workers=3,
+        progress_callback=lambda completed, total, result: progress_updates.append(
+            (completed, total, str(result["record_id"]))
+        ),
+    )
+
+    assert [profile["record_id"] for profile in profiles] == ["case-a", "case-b", "case-c"]
+    assert [profile["status"] for profile in profiles] == ["completed", "completed", "completed"]
+    assert [update[:2] for update in progress_updates] == [(1, 3), (2, 3), (3, 3)]

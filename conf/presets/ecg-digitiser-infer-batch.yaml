@@ -43,6 +43,7 @@ inference:
     work_dir: outputs/ecg-digitiser-infer-batch
     model_dir: outputs/ecg-digitiser-train-tiny/model
     prepared_inputs: true
+    digitize_num_workers: 32
     allow_failures: true
     profiling_enabled: true
     postprocess_mode: viterbi_trace
