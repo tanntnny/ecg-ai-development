@@ -524,6 +524,43 @@ def build_segmentation_command(
     return command
 
 
+def count_completed_segmentation_masks(segmentation_workspace_dir: Path, case_ids: list[str]) -> int:
+    return sum(1 for case_id in case_ids if (segmentation_workspace_dir / f"{case_id}.png").is_file())
+
+
+def build_segmentation_progress_update(
+    *,
+    part_id: int,
+    total_chunks: int,
+    chunk_image_count: int,
+    completed_chunk_images: int,
+    completed_images_before_chunk: int,
+    total_images: int,
+    elapsed_sec: float,
+) -> tuple[dict[str, Any], str]:
+    completed_total_images = completed_images_before_chunk + completed_chunk_images
+    detail = {
+        "progress": {
+            "completed_chunks": part_id,
+            "total_chunks": total_chunks,
+            "completed_images": completed_total_images,
+            "total_images": total_images,
+            "current_chunk": {
+                "part_id": part_id + 1,
+                "image_count": chunk_image_count,
+                "completed_images": completed_chunk_images,
+            },
+            "elapsed_sec": round(elapsed_sec, 1),
+        }
+    }
+    message = (
+        f"Segmentation chunk {part_id + 1}/{total_chunks} running: "
+        f"{completed_total_images}/{total_images} masks written "
+        f"({elapsed_sec:.0f}s elapsed)"
+    )
+    return detail, message
+
+
 def chunk_case_records(staged_df: pd.DataFrame, images_per_chunk: int) -> list[pd.DataFrame]:
     staged_rows = staged_df[staged_df["status"] == "staged"].copy().reset_index(drop=True)
     if staged_rows.empty:
@@ -924,6 +961,12 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     allow_failures = bool(cfg.get("allow_failures", True))
     profiling_enabled = bool(cfg.get("profiling_enabled", True))
     profiling_mode = str(cfg.get("profiling_mode", "stage+gpu"))
+    segmentation_progress_interval_sec_raw = float(cfg.get("segmentation_progress_interval_sec", 30.0))
+    segmentation_progress_interval_sec = (
+        max(segmentation_progress_interval_sec_raw, 1.0)
+        if segmentation_progress_interval_sec_raw > 0
+        else None
+    )
     hybrid_refiner_checkpoint = normalize_path(cfg.get("hybrid_refiner_checkpoint"), project_root)
 
     staged_input_dir = normalize_path(cfg.get("run_input_dir"), project_root) or (work_dir / "input").resolve()
@@ -1076,8 +1119,11 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     def run_batched_segmentation() -> list[dict[str, Any]]:
         chunk_profiles: list[dict[str, Any]] = []
         total_chunks = max(len(chunks), 1)
+        total_images = int(len(staged_df))
+        completed_images_before_chunk = 0
         for part_id, chunk_df in enumerate(chunks):
             case_ids = chunk_df["record_id"].tolist()
+            chunk_image_count = int(len(chunk_df))
             command = build_segmentation_command(
                 staged_input_dir=staged_input_dir,
                 segmentation_workspace_dir=segmentation_workspace_dir,
@@ -1093,20 +1139,68 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                 num_parts=total_chunks,
                 part_id=part_id,
             )
+            tracker.update_stage(
+                "run_batched_segmentation",
+                detail={
+                    "progress": {
+                        "completed_chunks": part_id,
+                        "total_chunks": total_chunks,
+                        "completed_images": completed_images_before_chunk,
+                        "total_images": total_images,
+                        "current_chunk": {
+                            "part_id": part_id + 1,
+                            "image_count": chunk_image_count,
+                            "completed_images": 0,
+                        },
+                    }
+                },
+                message=(
+                    f"Segmentation chunk {part_id + 1}/{total_chunks} started "
+                    f"({chunk_image_count} images)"
+                ),
+            )
             gpu_before = query_gpu_snapshot(device) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
             started = time.time()
-            completed = run_command(command, cwd=project_root, env=env, check=False)
+
+            def emit_chunk_progress() -> None:
+                detail, message = build_segmentation_progress_update(
+                    part_id=part_id,
+                    total_chunks=total_chunks,
+                    chunk_image_count=chunk_image_count,
+                    completed_chunk_images=count_completed_segmentation_masks(
+                        segmentation_workspace_dir,
+                        case_ids,
+                    ),
+                    completed_images_before_chunk=completed_images_before_chunk,
+                    total_images=total_images,
+                    elapsed_sec=time.time() - started,
+                )
+                tracker.update_stage(
+                    "run_batched_segmentation",
+                    detail=detail,
+                    message=message,
+                )
+
+            completed = run_command(
+                command,
+                cwd=project_root,
+                env=env,
+                check=False,
+                stream_output=True,
+                heartbeat_interval_sec=segmentation_progress_interval_sec,
+                heartbeat=emit_chunk_progress,
+            )
             duration_sec = round(time.time() - started, 4)
             gpu_after = query_gpu_snapshot(device) if profiling_enabled and profiling_mode in {"stage+gpu", "torch"} else None
 
             chunk_profile = {
                 "part_id": part_id,
                 "num_parts": total_chunks,
-                "image_count": int(len(chunk_df)),
+                "image_count": chunk_image_count,
                 "case_ids": case_ids,
                 "command_text": shell_join(command),
                 "duration_sec": duration_sec,
-                "images_per_sec": round(len(chunk_df) / duration_sec, 4) if duration_sec > 0 else None,
+                "images_per_sec": round(chunk_image_count / duration_sec, 4) if duration_sec > 0 else None,
                 "returncode": int(completed.returncode),
                 "stdout_tail": (completed.stdout or "")[-2000:],
                 "stderr_tail": (completed.stderr or "")[-2000:],
@@ -1121,11 +1215,20 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                     "progress": {
                         "completed_chunks": part_id + 1,
                         "total_chunks": total_chunks,
+                        "completed_images": completed_images_before_chunk + chunk_image_count,
+                        "total_images": total_images,
+                        "current_chunk": {
+                            "part_id": part_id + 1,
+                            "image_count": chunk_image_count,
+                            "completed_images": chunk_image_count,
+                        },
+                        "elapsed_sec": duration_sec,
                     }
                 },
                 result={"latest_chunk": chunk_profile},
                 message=f"Segmentation chunk {part_id + 1}/{total_chunks} finished",
             )
+            completed_images_before_chunk += chunk_image_count
 
             if completed.returncode != 0 and not allow_failures:
                 raise RuntimeError(

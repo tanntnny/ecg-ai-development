@@ -142,3 +142,46 @@ def test_resolve_nnunet_predict_command_uses_predict_entry_point_fallback(monkey
     assert command is not None
     assert command[1] == "-c"
     assert "predict_entry_point" in command[2]
+
+
+def test_count_completed_segmentation_masks_counts_matching_chunk_outputs(tmp_path: Path) -> None:
+    workspace_dir = tmp_path / "segmentation-workspace"
+    workspace_dir.mkdir()
+    (workspace_dir / "00000_alpha.png").write_bytes(b"mask")
+    (workspace_dir / "00002_gamma.png").write_bytes(b"mask")
+    (workspace_dir / "unrelated.png").write_bytes(b"mask")
+
+    completed = batch_module.count_completed_segmentation_masks(
+        workspace_dir,
+        ["00000_alpha", "00001_beta", "00002_gamma"],
+    )
+
+    assert completed == 2
+
+
+def test_build_segmentation_progress_update_reports_running_progress() -> None:
+    detail, message = batch_module.build_segmentation_progress_update(
+        part_id=0,
+        total_chunks=3,
+        chunk_image_count=20,
+        completed_chunk_images=7,
+        completed_images_before_chunk=40,
+        total_images=100,
+        elapsed_sec=61.2,
+    )
+
+    assert detail == {
+        "progress": {
+            "completed_chunks": 0,
+            "total_chunks": 3,
+            "completed_images": 47,
+            "total_images": 100,
+            "current_chunk": {
+                "part_id": 1,
+                "image_count": 20,
+                "completed_images": 7,
+            },
+            "elapsed_sec": 61.2,
+        }
+    }
+    assert message == "Segmentation chunk 1/3 running: 47/100 masks written (61s elapsed)"
