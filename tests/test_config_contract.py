@@ -64,19 +64,23 @@ def test_ecg_digitiser_infer_batch_preset_targets_traced_external_inference() ->
     assert cfg.prepare.enabled is True
     assert cfg.prepare.name == "prepare_ecg_digitiser_infer_inputs"
     assert cfg.prepare.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
-    assert cfg.prepare.params["run_input_dir"] == "data/extracted-ecg-v2/preprocessed/images"
+    assert cfg.prepare.params["run_input_dir"] == "data/extracted-ecg-v2/preprocessed-crop-and-rotate/images"
     assert cfg.prepare.params["prepare_num_workers"] == 8
+    assert cfg.prepare.params["crop_and_rotate"]["enabled"] is True
+    assert cfg.prepare.params["crop_and_rotate"]["alignment_method"] == "longest_lines_then_helper"
+    assert cfg.prepare.params["crop_and_rotate"]["dense_crop"]["step3_top_percent"] == 30
+    assert cfg.prepare.params["crop_and_rotate"]["dense_crop"]["step4_expand_px"] == 32
     assert cfg.inference.enabled is True
     assert cfg.inference.name == "ecg_digitiser_batch"
-    assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/preprocessed/images"
+    assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/preprocessed-crop-and-rotate/images"
     assert cfg.inference.params["run_input_dir"] == "outputs/ecg-digitiser-infer-batch/run_input"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch"
     assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
     assert cfg.inference.params["images_per_chunk"] == 128
     assert cfg.inference.params["prepared_inputs"] is True
     assert cfg.inference.params["digitize_num_workers"] == 16
-    assert cfg.inference.params["resume_existing"] is True
-    assert cfg.inference.params["overwrite_run_output"] is False
+    assert cfg.inference.params["resume_existing"] is False
+    assert cfg.inference.params["overwrite_run_output"] is True
     assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
     assert cfg.inference.params["trace"]["end_prior_weight"] == pytest.approx(0.8)
     assert cfg.runtime.output_dir == str(ROOT / "outputs/ecg-digitiser-infer-batch")
@@ -86,23 +90,31 @@ def test_ecg_digitiser_infer_batch_smoke_preset_targets_traced_external_inferenc
     cfg = load_config(ROOT / "conf/presets/ecg-digitiser-infer-batch-smoke.yaml")
 
     assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.data.params["predict_image_dir"] == "data/extracted-ecg-v2/raw/images"
+    assert cfg.data.params["image_size"] == [512, 512]
+    assert cfg.model.params["num_classes"] == 13
     assert cfg.prepare.enabled is True
     assert cfg.prepare.name == "prepare_ecg_digitiser_infer_inputs"
     assert cfg.prepare.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
     assert cfg.prepare.params["run_input_dir"] == "outputs/ecg-digitiser-infer-batch-smoke/input"
     assert cfg.prepare.params["prepare_num_workers"] == 8
+    assert cfg.prepare.params["crop_and_rotate"]["enabled"] is True
+    assert cfg.prepare.params["crop_and_rotate"]["dense_crop"]["trim_min_retained_ratio"] == pytest.approx(0.9)
     assert cfg.inference.enabled is True
     assert cfg.inference.name == "ecg_digitiser_batch"
     assert cfg.inference.params["input_image_dir"] == "outputs/ecg-digitiser-infer-batch-smoke/input"
     assert cfg.inference.params["run_input_dir"] == "outputs/ecg-digitiser-infer-batch-smoke/run_input"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch-smoke"
     assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
+    assert cfg.inference.params["images_per_chunk"] == 128
     assert cfg.inference.params["max_iters"] == 8
     assert cfg.inference.params["prepared_inputs"] is True
     assert cfg.inference.params["digitize_num_workers"] == 1
     assert cfg.inference.params["digitization_timing_enabled"] is True
     assert cfg.inference.params["digitization_phase_logging_enabled"] is True
     assert cfg.inference.params["digitization_progress_interval_sec"] == 10
+    assert cfg.inference.params["resume_existing"] is False
+    assert cfg.inference.params["overwrite_run_output"] is True
     assert cfg.inference.params["profiling_enabled"] is True
     assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
     assert cfg.inference.params["trace"]["start_prior_weight"] == pytest.approx(0.8)

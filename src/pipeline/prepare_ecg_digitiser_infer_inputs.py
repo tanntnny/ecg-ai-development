@@ -16,11 +16,12 @@ from rich.console import Console
 from rich.table import Table
 import torch
 from torchvision.io import write_png
-from torchvision.transforms.functional import rgb_to_grayscale, rotate
 
 try:
+    from src.pipeline.ecg_digitiser_crop_and_rotate import build_crop_and_rotate_config, crop_and_rotate_image
     from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
 except ModuleNotFoundError:
+    from pipeline.ecg_digitiser_crop_and_rotate import build_crop_and_rotate_config, crop_and_rotate_image
     from pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
 
 
@@ -86,6 +87,7 @@ def stage_selected_inputs(
     allow_failures: bool,
     helper_module: Any,
     max_workers: int,
+    crop_and_rotate_cfg: dict[str, Any] | None = None,
     progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
 ) -> pd.DataFrame:
     if run_input_dir.exists():
@@ -111,22 +113,36 @@ def stage_selected_inputs(
             "staged_input_path": str(staged_path),
             "staging_index": index,
             "rotation_angle_deg": None,
+            "alignment_source": None,
+            "crop_and_rotate_applied": bool(crop_and_rotate_cfg and crop_and_rotate_cfg.get("enabled")),
             "status": "pending",
             "error": None,
         }
         try:
             with Image.open(source_path) as image:
-                image_tensor = pil_rgb_to_tensor(image)
-            rotation_angle = float(
-                helper_module.get_rotation_angle(
-                    image_tensor.permute(1, 2, 0).numpy().astype(np.uint8)
-                )
-            )
-            if np.isnan(rotation_angle):
-                rotation_angle = 0.0
-            rotated_image = rotate(image_tensor, rotation_angle)
-            staged_image = rgb_to_grayscale(rotated_image)
-            write_png(staged_image, str(staged_path))
+                if crop_and_rotate_cfg and crop_and_rotate_cfg.get("enabled"):
+                    staged_array, stage_meta = crop_and_rotate_image(
+                        np.asarray(image.convert("RGB"), dtype=np.uint8),
+                        helper_module=helper_module,
+                        config=crop_and_rotate_cfg,
+                    )
+                    staged_tensor = torch.from_numpy(np.asarray(staged_array, dtype=np.uint8)).unsqueeze(0).contiguous()
+                    rotation_angle = float(stage_meta["rotation_angle_deg"])
+                    record["alignment_source"] = str(stage_meta["alignment_source"])
+                else:
+                    image_tensor = pil_rgb_to_tensor(image)
+                    rotation_angle = float(
+                        helper_module.get_rotation_angle(
+                            image_tensor.permute(1, 2, 0).numpy().astype(np.uint8)
+                        )
+                    )
+                    if np.isnan(rotation_angle):
+                        rotation_angle = 0.0
+                    staged_tensor = torch.from_numpy(
+                        np.asarray(image.convert("L").rotate(rotation_angle, expand=True), dtype=np.uint8)
+                    ).unsqueeze(0).contiguous()
+                    record["alignment_source"] = "digitiser_helper"
+            write_png(staged_tensor, str(staged_path))
             record["rotation_angle_deg"] = rotation_angle
             record["status"] = "staged"
         except Exception as exc:
@@ -198,6 +214,7 @@ def run(cfg: Any) -> None:
 
     allow_failures = bool(getattr(pipeline_cfg, "allow_failures", True))
     prepare_num_workers = max(1, int(getattr(pipeline_cfg, "prepare_num_workers", 1)))
+    crop_and_rotate_cfg = build_crop_and_rotate_config(getattr(pipeline_cfg, "crop_and_rotate", None))
     helper_module = load_digitize_helper_module()
     helper_module_path = Path(str(getattr(helper_module, "__file__", project_root / "src/ecg_digitiser_helper.py"))).resolve()
 
@@ -214,6 +231,7 @@ def run(cfg: Any) -> None:
             ("Work Dir", work_dir),
             ("Selected Images", len(selected_inputs_df)),
             ("Prepare Workers", prepare_num_workers),
+            ("Crop-And-Rotate", crop_and_rotate_cfg["enabled"]),
             ("Helper Module", helper_module_path),
         ],
     )
@@ -223,7 +241,7 @@ def run(cfg: Any) -> None:
         workflow=WORKFLOW_NAME,
         stage_names=[
             "collect_input_inventory",
-            "stage_selected_inputs",
+            "crop-and-rotate",
             "write_summary",
         ],
         console=console,
@@ -232,6 +250,8 @@ def run(cfg: Any) -> None:
             "input_image_dir": input_image_dir,
             "run_input_dir": run_input_dir,
             "prepare_num_workers": prepare_num_workers,
+            "crop_and_rotate_enabled": bool(crop_and_rotate_cfg["enabled"]),
+            "crop_and_rotate_config": crop_and_rotate_cfg if crop_and_rotate_cfg["enabled"] else None,
             "helper_module_path": helper_module_path,
         },
     )
@@ -240,15 +260,16 @@ def run(cfg: Any) -> None:
     tracker.complete_stage("collect_input_inventory", result={"selected_images": int(len(selected_inputs_df))})
 
     staging_manifest_df = tracker.run_stage(
-        "stage_selected_inputs",
+        "crop-and-rotate",
         lambda: stage_selected_inputs(
             selected_inputs_df,
             run_input_dir=run_input_dir,
             allow_failures=allow_failures,
             helper_module=helper_module,
             max_workers=prepare_num_workers,
+            crop_and_rotate_cfg=crop_and_rotate_cfg,
             progress_callback=lambda completed, total, record: tracker.update_stage(
-                "stage_selected_inputs",
+                "crop-and-rotate",
                 detail={
                     "progress": {
                         "prepared_images": completed,
@@ -263,7 +284,11 @@ def run(cfg: Any) -> None:
                 ),
             ),
         ),
-        detail={"run_input_dir": run_input_dir, "prepare_num_workers": prepare_num_workers},
+        detail={
+            "run_input_dir": run_input_dir,
+            "prepare_num_workers": prepare_num_workers,
+            "crop_and_rotate_enabled": bool(crop_and_rotate_cfg["enabled"]),
+        },
     )
 
     prepared_df = staging_manifest_df[staging_manifest_df["status"] == "staged"].copy().reset_index(drop=True)
@@ -275,6 +300,7 @@ def run(cfg: Any) -> None:
         "selected_images": int(len(selected_inputs_df)),
         "prepared_images": int(len(prepared_df)),
         "prepare_num_workers": prepare_num_workers,
+        "crop_and_rotate_enabled": bool(crop_and_rotate_cfg["enabled"]),
     }
 
     tracker.run_stage(

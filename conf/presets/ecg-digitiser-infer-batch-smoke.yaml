@@ -1,12 +1,15 @@
 id: ecg-digitiser-infer-batch-smoke
-description: Bounded traced ECG-Digitiser batch inference sample for estimating full-run runtime.
+description: Bounded traced ECG-Digitiser batch inference smoke run that rewrites staged outputs from scratch.
 engine: external_ecg_digitiser
 data:
   name: ecg_digitiser
   params:
     predict_image_dir: data/extracted-ecg-v2/raw/images
+    image_size: [512, 512]
 model:
   name: ecg_digitiser
+  params:
+    num_classes: 13
 download:
   enabled: false
 prepare:
@@ -18,6 +21,34 @@ prepare:
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
     prepare_num_workers: 8
     allow_failures: true
+    crop_and_rotate:
+      enabled: true
+      alignment_method: longest_lines_then_helper
+      dense_crop:
+        step3_top_percent: 30
+        step3_expand_px: 100
+        step4_top_percent: 25
+        step4_expand_px: 32
+        trim_min_length_ratio: 0.7
+        trim_min_retained_ratio: 0.9
+        trim_density_preserve_ratio: 1.0
+        trim_density_profile_blur_kernel: 31
+        trim_expand_px: 24
+        thin_rod_filter_enabled: true
+        thin_rod_distance_thresh: 12.0
+        thin_rod_recover_kernel: 3
+        thin_rod_recover_iterations: 1
+      artifact_filter:
+        enabled: true
+        dark_thresh: 40
+        left_margin_ratio: 0.06
+        right_margin_ratio: 0.02
+        top_margin_ratio: 0.02
+        bottom_margin_ratio: 0.10
+        min_area: 1000
+        max_width_ratio: 0.18
+        max_height_ratio: 0.25
+        min_fill_ratio: 0.35
 train:
   enabled: false
   trainer:
@@ -39,6 +70,7 @@ inference:
     run_input_dir: outputs/ecg-digitiser-infer-batch-smoke/run_input
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
     model_dir: outputs/ecg-digitiser-train-tiny/model
+    images_per_chunk: 128
     max_iters: 8
     prepared_inputs: true
     digitize_num_workers: 1
@@ -46,6 +78,8 @@ inference:
     digitization_phase_logging_enabled: true
     digitization_progress_interval_sec: 10
     allow_failures: true
+    resume_existing: false
+    overwrite_run_output: true
     profiling_enabled: true
     postprocess_mode: viterbi_trace
     trace:

@@ -1,5 +1,5 @@
 id: ecg-digitiser-infer-batch
-description: Run traced ECG-Digitiser batch inference over a directory of source images.
+description: Run traced ECG-Digitiser batch inference with notebook-style crop-and-rotate preprocessing.
 engine: external_ecg_digitiser
 data:
   name: ecg_digitiser
@@ -17,10 +17,38 @@ prepare:
   name: prepare_ecg_digitiser_infer_inputs
   params:
     input_image_dir: data/extracted-ecg-v2/raw/images
-    run_input_dir: data/extracted-ecg-v2/preprocessed/images
+    run_input_dir: data/extracted-ecg-v2/preprocessed-crop-and-rotate/images
     work_dir: outputs/ecg-digitiser-infer-batch
     prepare_num_workers: 8
     allow_failures: true
+    crop_and_rotate:
+      enabled: true
+      alignment_method: longest_lines_then_helper
+      dense_crop:
+        step3_top_percent: 30
+        step3_expand_px: 100
+        step4_top_percent: 25
+        step4_expand_px: 32
+        trim_min_length_ratio: 0.7
+        trim_min_retained_ratio: 0.9
+        trim_density_preserve_ratio: 1.0
+        trim_density_profile_blur_kernel: 31
+        trim_expand_px: 24
+        thin_rod_filter_enabled: true
+        thin_rod_distance_thresh: 12.0
+        thin_rod_recover_kernel: 3
+        thin_rod_recover_iterations: 1
+      artifact_filter:
+        enabled: true
+        dark_thresh: 40
+        left_margin_ratio: 0.06
+        right_margin_ratio: 0.02
+        top_margin_ratio: 0.02
+        bottom_margin_ratio: 0.10
+        min_area: 1000
+        max_width_ratio: 0.18
+        max_height_ratio: 0.25
+        min_fill_ratio: 0.35
 train:
   enabled: false
   trainer:
@@ -38,7 +66,7 @@ inference:
   enabled: true
   name: ecg_digitiser_batch
   params:
-    input_image_dir: data/extracted-ecg-v2/preprocessed/images
+    input_image_dir: data/extracted-ecg-v2/preprocessed-crop-and-rotate/images
     run_input_dir: outputs/ecg-digitiser-infer-batch/run_input
     work_dir: outputs/ecg-digitiser-infer-batch
     model_dir: outputs/ecg-digitiser-train-tiny/model
@@ -47,8 +75,8 @@ inference:
     digitize_num_workers: 16
     digitization_timing_enabled: true
     allow_failures: true
-    resume_existing: true
-    overwrite_run_output: false
+    resume_existing: false
+    overwrite_run_output: true
     profiling_enabled: true
     postprocess_mode: viterbi_trace
     trace:
