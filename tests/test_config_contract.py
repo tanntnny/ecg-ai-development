@@ -99,7 +99,7 @@ def test_ecg_digitiser_infer_batch_smoke_preset_targets_traced_external_inferenc
     assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
     assert cfg.inference.params["max_iters"] == 8
     assert cfg.inference.params["prepared_inputs"] is True
-    assert cfg.inference.params["digitize_num_workers"] == 2
+    assert cfg.inference.params["digitize_num_workers"] == 1
     assert cfg.inference.params["digitization_timing_enabled"] is True
     assert cfg.inference.params["digitization_progress_interval_sec"] == 10
     assert cfg.inference.params["profiling_enabled"] is True
