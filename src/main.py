@@ -9,6 +9,7 @@ import typer
 
 from data import resolve_data_module
 from engines import resolve_engine
+from pipeline.ecg_digitiser_support import normalize_path
 from slurm import SlurmError, SlurmOverrides, format_sbatch_command, submit_sbatch
 from utils.configs import ConfigError, PresetConfig, load_config, write_resolved_config
 from utils.logging import show_logs
@@ -117,9 +118,55 @@ def run_eval(cfg: PresetConfig) -> None:
     engine.evaluate(cfg)
 
 
+def _path_has_files(path: Path | None) -> bool:
+    if path is None or not path.exists() or not path.is_dir():
+        return False
+    return any(path.iterdir())
+
+
+def _section_value(section: object, key: str) -> object | None:
+    if isinstance(section, dict):
+        return section.get(key)
+    getter = getattr(section, "get", None)
+    if callable(getter):
+        value = getter(key)
+        if value is not None:
+            return value
+    return getattr(section, key, None)
+
+
+def _ensure_prepare_outputs_for_inference(cfg: PresetConfig) -> None:
+    prepare_output_dir = normalize_path(
+        _section_value(cfg.prepare.params, "run_input_dir"),
+        Path(cfg.runtime.project_root),
+    )
+    inference_input_dir = normalize_path(
+        _section_value(cfg.inference.params, "input_image_dir"),
+        Path(cfg.runtime.project_root),
+    )
+    if inference_input_dir is None or _path_has_files(inference_input_dir):
+        return
+    if not cfg.prepare.enabled:
+        raise FileNotFoundError(
+            f"Inference input directory is missing or empty for {cfg.id}: {inference_input_dir}. "
+            "Enable prepare or create the inference inputs before running inference."
+        )
+    if prepare_output_dir is not None and prepare_output_dir != inference_input_dir:
+        raise FileNotFoundError(
+            f"Inference input directory is missing or empty for {cfg.id}: {inference_input_dir}. "
+            f"Prepare is enabled but writes to a different directory: {prepare_output_dir}."
+        )
+    console.print(
+        f"[yellow]Inference inputs missing for[/yellow] {cfg.id}. "
+        "[yellow]Running prepare first.[/yellow]"
+    )
+    run_prepare(cfg)
+
+
 def run_inference(cfg: PresetConfig) -> None:
     if _skip_disabled("inference", cfg.inference.enabled):
         return
+    _ensure_prepare_outputs_for_inference(cfg)
     engine = resolve_engine(cfg.engine)
     engine.inference(cfg)
 
