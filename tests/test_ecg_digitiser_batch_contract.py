@@ -455,6 +455,113 @@ def test_digitize_prediction_rows_reports_parallel_heartbeat_progress(
     assert any(update[1] and "Digitization running:" in update[1] for update in status_updates)
 
 
+def test_digitize_prediction_rows_writes_timing_profiles_when_enabled(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    staged_df = pd.DataFrame(
+        [
+            {"record_id": "case-a", "staged_input_path": str(tmp_path / "case-a.png")},
+            {"record_id": "case-b", "staged_input_path": str(tmp_path / "case-b.png")},
+        ]
+    )
+    timing_log_path = tmp_path / "digitization-timings.jsonl"
+
+    def fake_process_prediction_row(
+        row: dict[str, str],
+        *,
+        phase_durations_sec: dict[str, float] | None = None,
+        **_: object,
+    ) -> dict[str, object]:
+        record_id = str(row["record_id"])
+        if phase_durations_sec is not None:
+            phase_durations_sec["trace_extract_sec"] = 0.02
+            phase_durations_sec["write_digitized_record_sec"] = 0.01
+        return {
+            "record_id": record_id,
+            "digitized_dat_path": f"/tmp/{record_id}.dat",
+            "digitized_hea_path": f"/tmp/{record_id}.hea",
+            "signal_shape": [100, 12],
+        }
+
+    monkeypatch.setattr(batch_module, "process_prediction_row", fake_process_prediction_row)
+
+    batch_module.digitize_prediction_rows(
+        staged_df,
+        helper_module=SimpleNamespace(),
+        segmentation_workspace_dir=tmp_path / "segmentation-workspace",
+        raw_mask_dir=tmp_path / "segmentation-raw",
+        overlay_dir=tmp_path / "segmentation-overlay",
+        digitized_dir=tmp_path / "digitized",
+        hybrid_metadata_dir=None,
+        trace_metadata_dir=None,
+        hybrid_bundle=None,
+        postprocess_mode="viterbi_trace",
+        trace_cfg={},
+        profiling_mode="stage+gpu",
+        profiler_trace_dir=tmp_path / "profiler-traces",
+        profiling_enabled=False,
+        torch_profiler_max_images=4,
+        allow_failures=False,
+        resume_existing=False,
+        max_workers=2,
+        timing_log_path=timing_log_path,
+    )
+
+    lines = timing_log_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    payloads = [batch_module.json.loads(line) for line in lines]
+    assert [payload["record_id"] for payload in payloads] == ["case-a", "case-b"]
+    assert all(payload["status"] == "completed" for payload in payloads)
+    assert all("trace_extract_sec" in payload["phase_durations_sec"] for payload in payloads)
+    assert all("write_digitized_record_sec" in payload["phase_durations_sec"] for payload in payloads)
+
+
+def test_digitize_prediction_rows_skips_timing_profiles_when_disabled(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    staged_df = pd.DataFrame(
+        [{"record_id": "case-a", "staged_input_path": str(tmp_path / "case-a.png")}]
+    )
+    timing_log_path = tmp_path / "digitization-timings.jsonl"
+
+    def fake_process_prediction_row(row: dict[str, str], **_: object) -> dict[str, object]:
+        record_id = str(row["record_id"])
+        return {
+            "record_id": record_id,
+            "digitized_dat_path": f"/tmp/{record_id}.dat",
+            "digitized_hea_path": f"/tmp/{record_id}.hea",
+            "signal_shape": [100, 12],
+        }
+
+    monkeypatch.setattr(batch_module, "process_prediction_row", fake_process_prediction_row)
+
+    batch_module.digitize_prediction_rows(
+        staged_df,
+        helper_module=SimpleNamespace(),
+        segmentation_workspace_dir=tmp_path / "segmentation-workspace",
+        raw_mask_dir=tmp_path / "segmentation-raw",
+        overlay_dir=tmp_path / "segmentation-overlay",
+        digitized_dir=tmp_path / "digitized",
+        hybrid_metadata_dir=None,
+        trace_metadata_dir=None,
+        hybrid_bundle=None,
+        postprocess_mode="viterbi_trace",
+        trace_cfg={},
+        profiling_mode="stage+gpu",
+        profiler_trace_dir=tmp_path / "profiler-traces",
+        profiling_enabled=False,
+        torch_profiler_max_images=4,
+        allow_failures=False,
+        resume_existing=False,
+        max_workers=1,
+        timing_log_path=None,
+    )
+
+    assert not timing_log_path.exists()
+
+
 def test_digitize_prediction_rows_reuses_existing_outputs_when_resume_enabled(
     tmp_path: Path,
     monkeypatch,

@@ -965,6 +965,13 @@ def write_trace_metadata(*, record_id: str, payload: dict[str, Any], output_dir:
     return output_path
 
 
+def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, sort_keys=True))
+        handle.write("\n")
+
+
 def maybe_profile_postprocess(
     *,
     profiling_mode: str,
@@ -1003,7 +1010,15 @@ def process_prediction_row(
     profiling_mode: str,
     profiler_trace_dir: Path,
     enable_torch_profiler: bool,
+    phase_durations_sec: dict[str, float] | None = None,
 ) -> dict[str, Any]:
+    def timed_call(name: str, func: Callable[[], Any]) -> Any:
+        started = time.perf_counter()
+        result = func()
+        if phase_durations_sec is not None:
+            phase_durations_sec[name] = round(time.perf_counter() - started, 4)
+        return result
+
     record_id = str(row["record_id"])
     staged_input_path = Path(str(row["staged_input_path"]))
     workspace_mask_path = segmentation_workspace_dir / f"{record_id}.png"
@@ -1012,37 +1027,62 @@ def process_prediction_row(
 
     public_mask_path = raw_mask_dir / f"{record_id}.png"
     overlay_path = overlay_dir / f"{record_id}.png"
-    with Image.open(staged_input_path) as staged_image:
-        rotated_image = pil_rgb_to_tensor(staged_image)
-    with Image.open(workspace_mask_path) as workspace_mask_image:
-        workspace_mask = workspace_mask_image.convert("L")
-        workspace_mask.save(public_mask_path)
-        mask_tensor = grayscale_to_tensor(workspace_mask)
+    def load_rotated_image() -> torch.Tensor:
+        with Image.open(staged_input_path) as staged_image:
+            return pil_rgb_to_tensor(staged_image)
+
+    rotated_image = timed_call("load_staged_image_sec", load_rotated_image)
+
+    def load_mask_and_write_raw_copy() -> tuple[Image.Image, torch.Tensor]:
+        with Image.open(workspace_mask_path) as workspace_mask_image:
+            workspace_mask = workspace_mask_image.convert("L")
+            workspace_mask.save(public_mask_path)
+            return workspace_mask, grayscale_to_tensor(workspace_mask)
+
+    workspace_mask, mask_tensor = timed_call(
+        "load_mask_and_write_raw_sec",
+        load_mask_and_write_raw_copy,
+    )
 
     def process_case() -> tuple[np.ndarray, list[str], str | None, str | None]:
-        save_segmentation_overlay(rotated_image, mask_tensor, overlay_path)
+        timed_call(
+            "write_overlay_sec",
+            lambda: save_segmentation_overlay(rotated_image, mask_tensor, overlay_path),
+        )
         trace_metadata_path: str | None = None
         if postprocess_mode == "viterbi_trace":
-            traced_signal_values, trace_metadata = extract_waveforms_from_segmentation_mask(
-                rotated_image,
-                mask_tensor,
-                helper_module,
-                trace_cfg,
+            traced_signal_values, trace_metadata = timed_call(
+                "trace_extract_sec",
+                lambda: extract_waveforms_from_segmentation_mask(
+                    rotated_image,
+                    mask_tensor,
+                    helper_module,
+                    trace_cfg,
+                ),
             )
             if trace_metadata_dir is not None:
                 trace_metadata_path = str(
-                    write_trace_metadata(
-                        record_id=record_id,
-                        payload=trace_metadata,
-                        output_dir=trace_metadata_dir,
-                    ).resolve()
+                    timed_call(
+                        "write_trace_metadata_sec",
+                        lambda: write_trace_metadata(
+                            record_id=record_id,
+                            payload=trace_metadata,
+                            output_dir=trace_metadata_dir,
+                        ).resolve(),
+                    )
                 )
             if trace_metadata.get("fallback_leads"):
-                legacy_signal_values = build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module)
-                signal_values, fallback_used = merge_signal_values(
-                    traced_signal_values,
-                    legacy_signal_values,
-                    helper_module=helper_module,
+                legacy_signal_values = timed_call(
+                    "legacy_signal_extract_sec",
+                    lambda: build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module),
+                )
+                signal_values, fallback_used = timed_call(
+                    "merge_fallback_signals_sec",
+                    lambda: merge_signal_values(
+                        traced_signal_values,
+                        legacy_signal_values,
+                        helper_module=helper_module,
+                    ),
                 )
             else:
                 signal_values = traced_signal_values
@@ -1051,48 +1091,69 @@ def process_prediction_row(
                     dtype=bool,
                 )
         else:
-            signal_values = build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module)
+            signal_values = timed_call(
+                "legacy_signal_extract_sec",
+                lambda: build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module),
+            )
             fallback_used = np.zeros(
                 (len(lead_order_from_mapping(getattr(helper_module, "LEAD_LABEL_MAPPING", None))),),
                 dtype=bool,
             )
-        signals, sig_names = pack_signal_values(signal_values, helper_module=helper_module)
+        signals, sig_names = timed_call(
+            "pack_signals_sec",
+            lambda: pack_signal_values(signal_values, helper_module=helper_module),
+        )
         hybrid_metadata_path: str | None = None
         if hybrid_bundle is not None:
             lead_order = lead_order_from_mapping(getattr(helper_module, "LEAD_LABEL_MAPPING", None))
-            provisional_waveform, provisional_visibility = signals_to_dense_matrix(
-                signal_values,
-                lead_order=lead_order,
-                target_samples=DEFAULT_SIGNAL_SAMPLES,
+            provisional_waveform, provisional_visibility = timed_call(
+                "prepare_hybrid_inputs_sec",
+                lambda: signals_to_dense_matrix(
+                    signal_values,
+                    lead_order=lead_order,
+                    target_samples=DEFAULT_SIGNAL_SAMPLES,
+                ),
             )
             provisional_input = np.nan_to_num(provisional_waveform, nan=0.0).astype(np.float32)
-            refined_waveform, confidence = run_hybrid_refiner(
-                bundle=hybrid_bundle,
-                provisional_waveform=provisional_input,
-                provisional_visibility=provisional_visibility.astype(np.float32),
+            refined_waveform, confidence = timed_call(
+                "hybrid_refiner_sec",
+                lambda: run_hybrid_refiner(
+                    bundle=hybrid_bundle,
+                    provisional_waveform=provisional_input,
+                    provisional_visibility=provisional_visibility.astype(np.float32),
+                ),
             )
 
-            fallback_source = ensure_dense_waveforms(
-                provisional_waveform,
-                provisional_visibility,
-                fill_missing=True,
+            fallback_source = timed_call(
+                "prepare_hybrid_fallback_sec",
+                lambda: ensure_dense_waveforms(
+                    provisional_waveform,
+                    provisional_visibility,
+                    fill_missing=True,
+                ),
             )
             fallback_mask = np.any(~np.isfinite(refined_waveform), axis=1)
             if np.any(fallback_mask):
                 refined_waveform[fallback_mask] = fallback_source[fallback_mask]
-            metadata_rows = lead_metadata_rows(
-                lead_order=lead_order,
-                confidence=confidence.tolist(),
-                visibility=provisional_visibility,
-                fallback_used=np.logical_or(fallback_mask, fallback_used).tolist(),
+            metadata_rows = timed_call(
+                "build_hybrid_metadata_rows_sec",
+                lambda: lead_metadata_rows(
+                    lead_order=lead_order,
+                    confidence=confidence.tolist(),
+                    visibility=provisional_visibility,
+                    fallback_used=np.logical_or(fallback_mask, fallback_used).tolist(),
+                ),
             )
             if hybrid_metadata_dir is not None:
                 hybrid_metadata_path = str(
-                    write_hybrid_metadata(
-                        record_id=record_id,
-                        metadata_rows=metadata_rows,
-                        output_dir=hybrid_metadata_dir,
-                    ).resolve()
+                    timed_call(
+                        "write_hybrid_metadata_sec",
+                        lambda: write_hybrid_metadata(
+                            record_id=record_id,
+                            metadata_rows=metadata_rows,
+                            output_dir=hybrid_metadata_dir,
+                        ).resolve(),
+                    )
                 )
             signals = refined_waveform.T
             sig_names = list(lead_order)
@@ -1105,12 +1166,15 @@ def process_prediction_row(
         enabled=enable_torch_profiler,
         func=process_case,
     )
-    write_digitized_record(
-        record_id=record_id,
-        signals=signals,
-        sig_names=sig_names,
-        output_dir=digitized_dir,
-        helper_module=helper_module,
+    timed_call(
+        "write_digitized_record_sec",
+        lambda: write_digitized_record(
+            record_id=record_id,
+            signals=signals,
+            sig_names=sig_names,
+            output_dir=digitized_dir,
+            helper_module=helper_module,
+        ),
     )
 
     return {
@@ -1359,6 +1423,7 @@ def digitize_prediction_rows(
     progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
     status_callback: Callable[[dict[str, Any], str | None], None] | None = None,
     progress_interval_sec: float | None = 30.0,
+    timing_log_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     total_rows = len(staged_df)
     if total_rows == 0:
@@ -1402,6 +1467,7 @@ def digitize_prediction_rows(
 
     def digitize_single_prediction(index: int, row: dict[str, Any]) -> dict[str, Any]:
         started = time.time()
+        phase_durations_sec: dict[str, float] | None = {} if timing_log_path is not None else None
         try:
             result = process_prediction_row(
                 row,
@@ -1423,6 +1489,7 @@ def digitize_prediction_rows(
                     and worker_count == 1
                     and index <= torch_profiler_max_images
                 ),
+                phase_durations_sec=phase_durations_sec,
             )
             result["status"] = "completed"
             result["duration_sec"] = round(time.time() - started, 4)
@@ -1434,6 +1501,19 @@ def digitize_prediction_rows(
                 "status": "failed",
                 "duration_sec": round(time.time() - started, 4),
                 "error": str(exc),
+            }
+        if timing_log_path is not None:
+            accounted_duration_sec = round(sum((phase_durations_sec or {}).values()), 4)
+            total_duration_sec = float(result["duration_sec"])
+            result["timing_profile"] = {
+                "record_id": str(row["record_id"]),
+                "row_index": index,
+                "status": str(result["status"]),
+                "total_duration_sec": total_duration_sec,
+                "accounted_duration_sec": accounted_duration_sec,
+                "unaccounted_duration_sec": round(max(total_duration_sec - accounted_duration_sec, 0.0), 4),
+                "phase_durations_sec": phase_durations_sec or {},
+                "error": result.get("error"),
             }
         result["row_index"] = index
         return result
@@ -1473,9 +1553,12 @@ def digitize_prediction_rows(
 
                 for future in done:
                     result = future.result()
+                    timing_profile = result.pop("timing_profile", None)
                     row_index = int(result.pop("row_index"))
                     rows_by_index[row_index] = result
                     completed_count += 1
+                    if timing_log_path is not None and timing_profile is not None:
+                        append_jsonl(timing_log_path, timing_profile)
                     if progress_callback is not None:
                         progress_callback(completed_count, total_rows, result)
                     active_futures.pop(future, None)
@@ -1531,6 +1614,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         if digitization_progress_interval_sec_raw > 0
         else None
     )
+    digitization_timing_enabled = bool(cfg.get("digitization_timing_enabled", False))
     hybrid_refiner_checkpoint = normalize_path(cfg.get("hybrid_refiner_checkpoint"), project_root)
 
     staged_input_dir = normalize_path(cfg.get("run_input_dir"), project_root) or (work_dir / "input").resolve()
@@ -1541,6 +1625,10 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     hybrid_metadata_dir = normalize_path(cfg.get("hybrid_metadata_dir"), project_root) or (work_dir / "hybrid_metadata").resolve()
     profiler_trace_dir = normalize_path(cfg.get("profiler_trace_dir"), project_root) or (work_dir / "profiler_traces").resolve()
     trace_metadata_dir = normalize_path(cfg.get("trace_metadata_dir"), project_root) or (work_dir / "trace_metadata").resolve()
+    digitization_timing_log_path = (
+        normalize_path(cfg.get("digitization_timing_log_path"), project_root)
+        or (work_dir / "digitization_timings.jsonl").resolve()
+    )
     postprocess_mode = str(cfg.get("postprocess_mode", "viterbi_trace")).strip().lower()
     trace_cfg = build_trace_config(cfg.get("trace"))
     hybrid_bundle = (
@@ -1584,6 +1672,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Stage Workers", stage_num_workers),
             ("Digitize Workers", digitize_num_workers),
             ("Digitize Progress Interval (s)", digitization_progress_interval_sec or "disabled"),
+            ("Digitize Timing Profile", digitization_timing_log_path if digitization_timing_enabled else "disabled"),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
             ("Postprocess Mode", postprocess_mode),
             ("Hybrid Refiner", hybrid_refiner_checkpoint or "disabled"),
@@ -1614,6 +1703,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "digitize_num_workers": digitize_num_workers,
             "segmentation_progress_interval_sec": segmentation_progress_interval_sec,
             "digitization_progress_interval_sec": digitization_progress_interval_sec,
+            "digitization_timing_enabled": digitization_timing_enabled,
+            "digitization_timing_log_path": digitization_timing_log_path if digitization_timing_enabled else None,
             "profiling_enabled": profiling_enabled,
             "profiling_mode": profiling_mode,
             "postprocess_mode": postprocess_mode,
@@ -1654,6 +1745,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         ):
             if path.exists():
                 shutil.rmtree(path)
+    if digitization_timing_enabled and not resume_existing and digitization_timing_log_path.exists():
+        digitization_timing_log_path.unlink()
 
     staging_manifest_df = tracker.run_stage(
         "stage_selected_inputs",
@@ -2030,6 +2123,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             resume_existing=resume_existing,
             max_workers=digitize_num_workers,
             progress_interval_sec=digitization_progress_interval_sec,
+            timing_log_path=digitization_timing_log_path if digitization_timing_enabled else None,
             progress_callback=lambda completed, total, result: (
                 lambda detail, message: tracker.update_stage(
                     "digitize_predictions",
@@ -2059,6 +2153,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "segmentation_workspace_dir": segmentation_workspace_dir,
             "digitized_dir": digitized_dir,
             "digitize_num_workers": digitize_num_workers,
+            "digitization_timing_enabled": digitization_timing_enabled,
+            "digitization_timing_log_path": digitization_timing_log_path if digitization_timing_enabled else None,
         },
     )
 

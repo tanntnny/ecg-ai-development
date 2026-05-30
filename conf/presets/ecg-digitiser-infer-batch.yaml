@@ -44,7 +44,8 @@ inference:
     model_dir: outputs/ecg-digitiser-train-tiny/model
     images_per_chunk: 128
     prepared_inputs: true
-    digitize_num_workers: 30
+    digitize_num_workers: 16
+    digitization_timing_enabled: true
     allow_failures: true
     resume_existing: true
     overwrite_run_output: false
