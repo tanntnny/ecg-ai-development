@@ -1,0 +1,216 @@
+{
+  "fallback_leads": [
+    "I",
+    "III"
+  ],
+  "leads": {
+    "I": {
+      "fallback_reason": "insufficient_mask_points",
+      "raw_points": 0,
+      "removed_x_outliers": 0,
+      "removed_y_outliers": 0,
+      "status": "fallback"
+    },
+    "II": {
+      "end_prior": 1353.0,
+      "fallback_reason": null,
+      "path_columns": 2755,
+      "raw_points": 1696,
+      "removed_x_outliers": 10,
+      "removed_y_outliers": 129,
+      "signal_samples": 1250,
+      "start_prior": 210.0,
+      "status": "traced",
+      "x_bounds": [
+        303,
+        3058
+      ],
+      "y_bounds": [
+        86,
+        1657
+      ]
+    },
+    "III": {
+      "fallback_reason": "insufficient_mask_points",
+      "raw_points": 0,
+      "removed_x_outliers": 0,
+      "removed_y_outliers": 0,
+      "status": "fallback"
+    },
+    "V1": {
+      "end_prior": 21.75,
+      "fallback_reason": null,
+      "path_columns": 788,
+      "raw_points": 277,
+      "removed_x_outliers": 0,
+      "removed_y_outliers": 8,
+      "signal_samples": 1250,
+      "start_prior": 883.5555419921875,
+      "status": "traced",
+      "x_bounds": [
+        2451,
+        3239
+      ],
+      "y_bounds": [
+        0,
+        1106
+      ]
+    },
+    "V2": {
+      "end_prior": 1687.0,
+      "fallback_reason": null,
+      "path_columns": 3374,
+      "raw_points": 1456,
+      "removed_x_outliers": 14,
+      "removed_y_outliers": 149,
+      "signal_samples": 1250,
+      "start_prior": 580.75,
+      "status": "traced",
+      "x_bounds": [
+        195,
+        3569
+      ],
+      "y_bounds": [
+        56,
+        1716
+      ]
+    },
+    "V3": {
+      "end_prior": 59.382354736328125,
+      "fallback_reason": null,
+      "path_columns": 2541,
+      "raw_points": 214,
+      "removed_x_outliers": 2,
+      "removed_y_outliers": 23,
+      "signal_samples": 1250,
+      "start_prior": 205.5,
+      "status": "traced",
+      "x_bounds": [
+        192,
+        2733
+      ],
+      "y_bounds": [
+        0,
+        1087
+      ]
+    },
+    "V4": {
+      "end_prior": 984.0,
+      "fallback_reason": null,
+      "path_columns": 851,
+      "raw_points": 236,
+      "removed_x_outliers": 1,
+      "removed_y_outliers": 15,
+      "signal_samples": 1250,
+      "start_prior": 966.0,
+      "status": "traced",
+      "x_bounds": [
+        1636,
+        2487
+      ],
+      "y_bounds": [
+        799,
+        1112
+      ]
+    },
+    "V5": {
+      "end_prior": 792.0,
+      "fallback_reason": null,
+      "path_columns": 2940,
+      "raw_points": 1252,
+      "removed_x_outliers": 4,
+      "removed_y_outliers": 117,
+      "signal_samples": 1250,
+      "start_prior": 1336.25,
+      "status": "traced",
+      "x_bounds": [
+        196,
+        3136
+      ],
+      "y_bounds": [
+        419,
+        1481
+      ]
+    },
+    "V6": {
+      "end_prior": 1570.5697021484375,
+      "fallback_reason": null,
+      "path_columns": 1862,
+      "raw_points": 31,
+      "removed_x_outliers": 0,
+      "removed_y_outliers": 0,
+      "signal_samples": 1250,
+      "start_prior": 964.5,
+      "status": "traced",
+      "x_bounds": [
+        685,
+        2547
+      ],
+      "y_bounds": [
+        833,
+        1693
+      ]
+    },
+    "aVF": {
+      "end_prior": 1238.1572265625,
+      "fallback_reason": null,
+      "path_columns": 2095,
+      "raw_points": 292,
+      "removed_x_outliers": 3,
+      "removed_y_outliers": 24,
+      "signal_samples": 1250,
+      "start_prior": 956.8055725097656,
+      "status": "traced",
+      "x_bounds": [
+        1123,
+        3218
+      ],
+      "y_bounds": [
+        789,
+        1689
+      ]
+    },
+    "aVL": {
+      "end_prior": 859.0,
+      "fallback_reason": null,
+      "path_columns": 2154,
+      "raw_points": 518,
+      "removed_x_outliers": 5,
+      "removed_y_outliers": 36,
+      "signal_samples": 1250,
+      "start_prior": 588.8214111328125,
+      "status": "traced",
+      "x_bounds": [
+        1066,
+        3220
+      ],
+      "y_bounds": [
+        83,
+        1476
+      ]
+    },
+    "aVR": {
+      "end_prior": 849.8571166992188,
+      "fallback_reason": null,
+      "path_columns": 23,
+      "raw_points": 5,
+      "removed_x_outliers": 0,
+      "removed_y_outliers": 0,
+      "signal_samples": 1250,
+      "start_prior": 849.8571166992188,
+      "status": "traced",
+      "x_bounds": [
+        3568,
+        3591
+      ],
+      "y_bounds": [
+        322,
+        1172
+      ]
+    }
+  },
+  "mv_per_pixel": 0.003110071656050956,
+  "postprocess_mode": "viterbi_trace",
+  "sec_per_pixel": 0.0012440286624203823,
+  "status": "ok"
+}

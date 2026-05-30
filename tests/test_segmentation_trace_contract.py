@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import torch
 
@@ -7,6 +9,7 @@ from pipeline.segmentation_trace import (
     _filter_local_y_outliers,
     _trace_path_to_signal,
     build_trace_config,
+    build_trace_debug_config,
     extract_waveforms_from_segmentation_mask,
 )
 from pipeline.ecg_digitiser_dataset import LEAD_LABEL_MAPPING
@@ -79,6 +82,24 @@ def test_trace_path_to_signal_returns_resampled_waveform() -> None:
     assert np.isfinite(signal).all()
 
 
+def test_build_trace_debug_config_normalizes_nested_debug_values() -> None:
+    cfg = build_trace_debug_config(
+        {
+            "debug": {
+                "enabled": True,
+                "record_ids": ["case-a", "case-b", "case-a", ""],
+                "max_records": 2,
+            }
+        }
+    )
+
+    assert cfg == {
+        "enabled": True,
+        "record_ids": ["case-a", "case-b"],
+        "max_records": 2,
+    }
+
+
 def test_extract_waveforms_from_segmentation_mask_traces_present_lead_and_marks_missing_ones() -> None:
     image = torch.zeros((3, 32, 32), dtype=torch.uint8)
     mask = torch.zeros((1, 32, 32), dtype=torch.uint8)
@@ -99,3 +120,34 @@ def test_extract_waveforms_from_segmentation_mask_traces_present_lead_and_marks_
     assert signal_values["I"].shape[0] == 1250
     assert metadata["leads"]["I"]["status"] == "traced"
     assert "II" in metadata["fallback_leads"]
+    assert "cut_binary_sec" in metadata["timings_sec"]
+    assert "signal_resample_sec" in metadata["leads"]["I"]["timings_sec"]
+
+
+def test_extract_waveforms_from_segmentation_mask_writes_debug_artifacts(tmp_path: Path) -> None:
+    image = torch.zeros((3, 32, 32), dtype=torch.uint8)
+    mask = torch.zeros((1, 32, 32), dtype=torch.uint8)
+    xs = np.arange(4, 28)
+    ys = np.full_like(xs, 12)
+    mask[0, ys, xs] = int(LEAD_LABEL_MAPPING["I"])
+
+    signal_values, metadata = extract_waveforms_from_segmentation_mask(
+        image,
+        mask,
+        _HelperStub(),
+        {
+            **build_trace_config({}),
+            "debug": {"enabled": True},
+        },
+        debug_dir=tmp_path / "case-a",
+    )
+
+    debug_dir = tmp_path / "case-a"
+    assert signal_values["I"] is not None
+    assert metadata["debug_dir"] == str(debug_dir.resolve())
+    assert (debug_dir / "trace_debug.json").is_file()
+    assert (debug_dir / "segmentation_summary.json").is_file()
+    assert (debug_dir / "segmentation_mask.png").is_file()
+    assert (debug_dir / "rotated_input.png").is_file()
+    assert (debug_dir / "viterbi_trace_overlay.png").is_file()
+    assert (debug_dir / "leads" / "I_roi_overlay.png").is_file()

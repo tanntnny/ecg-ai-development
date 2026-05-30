@@ -52,7 +52,11 @@ from src.pipeline.ecg_digitiser_support import (
     shell_join,
     write_json,
 )
-from src.pipeline.segmentation_trace import build_trace_config, extract_waveforms_from_segmentation_mask
+from src.pipeline.segmentation_trace import (
+    build_trace_config,
+    build_trace_debug_config,
+    extract_waveforms_from_segmentation_mask,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -864,6 +868,24 @@ def chunk_case_records(staged_df: pd.DataFrame, images_per_chunk: int) -> list[p
     return [staged_rows.iloc[part_id::num_chunks].copy().reset_index(drop=True) for part_id in range(num_chunks)]
 
 
+def resolve_trace_debug_record_ids(staged_df: pd.DataFrame, trace_debug_cfg: dict[str, Any]) -> set[str]:
+    if not bool(trace_debug_cfg.get("enabled", False)):
+        return set()
+
+    requested_ids = [str(record_id) for record_id in trace_debug_cfg.get("record_ids", [])]
+    requested_set = set(requested_ids)
+    max_records = max(0, int(trace_debug_cfg.get("max_records", 0)))
+    resolved: list[str] = []
+    for record_id in staged_df["record_id"].tolist():
+        record_id_text = str(record_id)
+        if requested_set and record_id_text not in requested_set:
+            continue
+        resolved.append(record_id_text)
+        if max_records > 0 and len(resolved) >= max_records:
+            break
+    return set(resolved)
+
+
 def save_segmentation_overlay(image_tensor: torch.Tensor, mask_tensor: torch.Tensor, output_path: Path) -> None:
     image_np = image_tensor.permute(1, 2, 0).cpu().numpy().astype(np.uint8, copy=False)
     mask_np = mask_tensor.squeeze(0).cpu().numpy().astype(np.uint8, copy=False)
@@ -1067,9 +1089,11 @@ def process_prediction_row(
     hybrid_bundle: dict[str, Any] | None,
     postprocess_mode: str,
     trace_cfg: dict[str, Any],
+    trace_debug_cfg: dict[str, Any] | None,
     profiling_mode: str,
     profiler_trace_dir: Path,
     enable_torch_profiler: bool,
+    trace_debug_dir: Path | None,
     phase_durations_sec: dict[str, float] | None = None,
     phase_logging_enabled: bool = False,
 ) -> dict[str, Any]:
@@ -1118,13 +1142,17 @@ def process_prediction_row(
         )
         trace_metadata_path: str | None = None
         if postprocess_mode == "viterbi_trace":
+            trace_runtime_cfg = dict(trace_cfg)
+            if trace_debug_cfg is not None:
+                trace_runtime_cfg["debug"] = dict(trace_debug_cfg)
             traced_signal_values, trace_metadata = timed_call(
                 "trace_extract_sec",
                 lambda: extract_waveforms_from_segmentation_mask(
                     rotated_image,
                     mask_tensor,
                     helper_module,
-                    trace_cfg,
+                    trace_runtime_cfg,
+                    debug_dir=trace_debug_dir,
                 ),
             )
             if trace_metadata_dir is not None:
@@ -1480,12 +1508,15 @@ def digitize_prediction_rows(
     hybrid_bundle: dict[str, Any] | None,
     postprocess_mode: str,
     trace_cfg: dict[str, Any],
+    trace_debug_cfg: dict[str, Any] | None,
     profiling_mode: str,
     profiler_trace_dir: Path,
     profiling_enabled: bool,
     torch_profiler_max_images: int,
     allow_failures: bool,
     resume_existing: bool,
+    trace_debug_root_dir: Path | None,
+    trace_debug_record_ids: set[str] | None = None,
     max_workers: int = 1,
     progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
     status_callback: Callable[[dict[str, Any], str | None], None] | None = None,
@@ -1536,6 +1567,12 @@ def digitize_prediction_rows(
     def digitize_single_prediction(index: int, row: dict[str, Any]) -> dict[str, Any]:
         started = time.time()
         phase_durations_sec: dict[str, float] | None = {} if timing_log_path is not None else None
+        record_id = str(row["record_id"])
+        trace_debug_dir = (
+            (trace_debug_root_dir / record_id).resolve()
+            if trace_debug_root_dir is not None and record_id in (trace_debug_record_ids or set())
+            else None
+        )
         try:
             result = process_prediction_row(
                 row,
@@ -1549,6 +1586,7 @@ def digitize_prediction_rows(
                 hybrid_bundle=hybrid_bundle,
                 postprocess_mode=postprocess_mode,
                 trace_cfg=trace_cfg,
+                trace_debug_cfg=trace_debug_cfg,
                 profiling_mode=profiling_mode,
                 profiler_trace_dir=profiler_trace_dir,
                 enable_torch_profiler=(
@@ -1557,6 +1595,7 @@ def digitize_prediction_rows(
                     and worker_count == 1
                     and index <= torch_profiler_max_images
                 ),
+                trace_debug_dir=trace_debug_dir,
                 phase_durations_sec=phase_durations_sec,
                 phase_logging_enabled=phase_logging_enabled,
             )
@@ -1566,7 +1605,7 @@ def digitize_prediction_rows(
             if not allow_failures:
                 raise
             result = {
-                "record_id": str(row["record_id"]),
+                "record_id": record_id,
                 "status": "failed",
                 "duration_sec": round(time.time() - started, 4),
                 "error": str(exc),
@@ -1696,12 +1735,14 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     hybrid_metadata_dir = normalize_path(cfg.get("hybrid_metadata_dir"), project_root) or (work_dir / "hybrid_metadata").resolve()
     profiler_trace_dir = normalize_path(cfg.get("profiler_trace_dir"), project_root) or (work_dir / "profiler_traces").resolve()
     trace_metadata_dir = normalize_path(cfg.get("trace_metadata_dir"), project_root) or (work_dir / "trace_metadata").resolve()
+    trace_debug_root_dir = normalize_path(cfg.get("trace_debug_dir"), project_root) or (work_dir / "trace_debug").resolve()
     digitization_timing_log_path = (
         normalize_path(cfg.get("digitization_timing_log_path"), project_root)
         or (work_dir / "digitization_timings.jsonl").resolve()
     )
     postprocess_mode = str(cfg.get("postprocess_mode", "viterbi_trace")).strip().lower()
     trace_cfg = build_trace_config(cfg.get("trace"))
+    trace_debug_cfg = build_trace_debug_config(cfg.get("trace"))
     hybrid_bundle = (
         load_hybrid_refiner_bundle(hybrid_refiner_checkpoint, device)
         if hybrid_refiner_checkpoint is not None
@@ -1748,6 +1789,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Digitize Phase Logging", digitization_phase_logging_enabled),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
             ("Postprocess Mode", postprocess_mode),
+            ("Trace Debug", trace_debug_cfg["enabled"]),
             ("Hybrid Refiner", hybrid_refiner_checkpoint or "disabled"),
         ],
     )
@@ -1782,6 +1824,10 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "profiling_enabled": profiling_enabled,
             "profiling_mode": profiling_mode,
             "postprocess_mode": postprocess_mode,
+            "trace_debug_enabled": bool(trace_debug_cfg["enabled"]),
+            "trace_debug_record_ids": list(trace_debug_cfg["record_ids"]),
+            "trace_debug_max_records": int(trace_debug_cfg["max_records"]),
+            "trace_debug_root_dir": trace_debug_root_dir if trace_debug_cfg["enabled"] else None,
             "crop_and_rotate_enabled": bool(crop_and_rotate_cfg["enabled"]),
             "crop_and_rotate_config": crop_and_rotate_cfg if crop_and_rotate_cfg["enabled"] else None,
             "resume_existing": resume_existing,
@@ -1858,6 +1904,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     )
 
     staged_df = staging_manifest_df[staging_manifest_df["status"] == "staged"].copy().reset_index(drop=True)
+    trace_debug_record_ids = resolve_trace_debug_record_ids(staged_df, trace_debug_cfg)
     chunks = chunk_case_records(staged_df, images_per_chunk)
     segmentation_workspace_dir.mkdir(parents=True, exist_ok=True)
     raw_mask_dir.mkdir(parents=True, exist_ok=True)
@@ -1867,6 +1914,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         hybrid_metadata_dir.mkdir(parents=True, exist_ok=True)
     if postprocess_mode == "viterbi_trace":
         trace_metadata_dir.mkdir(parents=True, exist_ok=True)
+        if trace_debug_cfg["enabled"]:
+            trace_debug_root_dir.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
     env["nnUNet_results"] = str(model_results_dir)
@@ -2203,12 +2252,15 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             hybrid_bundle=hybrid_bundle,
             postprocess_mode=postprocess_mode,
             trace_cfg=trace_cfg,
+            trace_debug_cfg=trace_debug_cfg if trace_debug_cfg["enabled"] else None,
             profiling_mode=profiling_mode,
             profiler_trace_dir=profiler_trace_dir,
             profiling_enabled=profiling_enabled,
             torch_profiler_max_images=int(cfg.get("torch_profiler_max_images", 4)),
             allow_failures=allow_failures,
             resume_existing=resume_existing,
+            trace_debug_root_dir=trace_debug_root_dir if trace_debug_cfg["enabled"] else None,
+            trace_debug_record_ids=trace_debug_record_ids,
             max_workers=digitize_num_workers,
             progress_interval_sec=digitization_progress_interval_sec,
             timing_log_path=digitization_timing_log_path if digitization_timing_enabled else None,
@@ -2256,6 +2308,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                 "segmentation_overlay": overlay_dir,
                 "digitized": digitized_dir,
                 **({"hybrid_metadata": hybrid_metadata_dir} if hybrid_bundle is not None else {}),
+                **({"trace_debug": trace_debug_root_dir} if trace_debug_cfg["enabled"] else {}),
             },
             progress_callback=lambda progress: tracker.update_stage(
                 "collect_output_inventory",
@@ -2324,6 +2377,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         "overlay_dir": str(overlay_dir),
         "digitized_dir": str(digitized_dir),
         "hybrid_metadata_dir": str(hybrid_metadata_dir) if hybrid_bundle is not None else None,
+        "trace_debug_root_dir": str(trace_debug_root_dir) if trace_debug_cfg["enabled"] else None,
         "selected_images": int(len(selected_inputs_df)),
         "staged_images": int(len(staged_df)),
         "digitized_images": int(len(successful_postprocess)),

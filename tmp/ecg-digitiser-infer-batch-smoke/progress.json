@@ -1,0 +1,212 @@
+{
+  "completed_stages": 4,
+  "current_stage": "digitize_predictions",
+  "duration_sec": null,
+  "finished_at": null,
+  "metadata": {
+    "crop_and_rotate_config": null,
+    "crop_and_rotate_enabled": false,
+    "digitization_phase_logging_enabled": true,
+    "digitization_progress_interval_sec": 10.0,
+    "digitization_timing_enabled": true,
+    "digitization_timing_log_path": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/digitization_timings.jsonl",
+    "digitize_num_workers": 1,
+    "helper_module_path": "/lustrefs/disk/project/lt200488-prune/ecg/src/ecg_digitiser_helper.py",
+    "model_dir": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-train-tiny/model",
+    "postprocess_mode": "viterbi_trace",
+    "preset_path": "/lustrefs/disk/project/lt200488-prune/ecg/conf/presets/ecg-digitiser-infer-batch-smoke.yaml",
+    "profiling_enabled": true,
+    "profiling_mode": "stage+gpu",
+    "repo_dir": null,
+    "resume_existing": false,
+    "segmentation_devices": [
+      "cuda"
+    ],
+    "segmentation_max_concurrency": 1,
+    "segmentation_progress_interval_sec": 30.0,
+    "stage_num_workers": 1
+  },
+  "stages": [
+    {
+      "detail": {
+        "input_image_dir": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/input"
+      },
+      "duration_sec": 0.0038,
+      "error": null,
+      "finished_at": "2026-05-30T16:35:27.277935+00:00",
+      "name": "collect_input_inventory",
+      "result": {
+        "selected_images": 8
+      },
+      "started_at": "2026-05-30T16:35:27.274168+00:00",
+      "status": "completed"
+    },
+    {
+      "detail": {
+        "helper_module_path": "/lustrefs/disk/project/lt200488-prune/ecg/src/ecg_digitiser_helper.py"
+      },
+      "duration_sec": 0.3847,
+      "error": null,
+      "finished_at": "2026-05-30T16:35:27.664052+00:00",
+      "name": "preflight",
+      "result": {
+        "checks": 9
+      },
+      "started_at": "2026-05-30T16:35:27.279372+00:00",
+      "status": "completed"
+    },
+    {
+      "detail": {
+        "crop_and_rotate_enabled": false,
+        "prepared_inputs": true,
+        "progress": {
+          "prepared_images": 8,
+          "total_images": 8
+        },
+        "run_input_dir": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/run_input",
+        "stage_num_workers": 1
+      },
+      "duration_sec": 0.0749,
+      "error": null,
+      "finished_at": "2026-05-30T16:35:27.745286+00:00",
+      "name": "stage_selected_inputs",
+      "result": "                  image_stem                     image_name  ...  status error\n0  00000_1000_6586263_1_0000  00000_1000_6586263_1_0000.png  ...  staged  None\n1  00001_1001_6586263_1_0000  00001_1001_6586263_1_0000.png  ...  staged  None\n2  00002_1002_2682032_1_0000  00002_1002_2682032_1_0000.png  ...  staged  None\n3  00003_1003_2682032_1_0000  00003_1003_2682032_1_0000.png  ...  staged  None\n4  00004_1004_2682032_1_0000  00004_1004_2682032_1_0000.png  ...  staged  None\n5  00005_1005_5375938_1_0000  00005_1005_5375938_1_0000.png  ...  staged  None\n6  00006_1006_5375938_1_0000  00006_1006_5375938_1_0000.png  ...  staged  None\n7  00007_1007_5375938_1_0000  00007_1007_5375938_1_0000.png  ...  staged  None\n\n[8 rows x 11 columns]",
+      "started_at": "2026-05-30T16:35:27.670361+00:00",
+      "status": "completed"
+    },
+    {
+      "detail": {
+        "configuration": "2d",
+        "dataset_name": "Dataset500_Signals",
+        "progress": {
+          "completed_chunks": 1,
+          "completed_images": 8,
+          "current_chunk": {
+            "completed_images": 8,
+            "device": "cuda",
+            "image_count": 8,
+            "part_id": 1
+          },
+          "elapsed_sec": 67.5208,
+          "total_chunks": 1,
+          "total_images": 8
+        },
+        "segmentation_devices": [
+          "cuda"
+        ],
+        "segmentation_max_concurrency": 1,
+        "trainer_name": "nnUNetTrainer"
+      },
+      "duration_sec": 67.5772,
+      "error": null,
+      "finished_at": "2026-05-30T16:36:35.336307+00:00",
+      "name": "run_batched_segmentation",
+      "result": [
+        {
+          "case_ids": [
+            "00000_1000_6586263_1",
+            "00001_1001_6586263_1",
+            "00002_1002_2682032_1",
+            "00003_1003_2682032_1",
+            "00004_1004_2682032_1",
+            "00005_1005_5375938_1",
+            "00006_1006_5375938_1",
+            "00007_1007_5375938_1"
+          ],
+          "command_text": "/lustrefs/disk/project/lt200488-prune/ecg/.venv/bin/python -c 'from nnunetv2.inference.predict_from_raw_data import predict_entry_point; predict_entry_point()' -d Dataset500_Signals -i /lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/run_input -o /lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/segmentation_workspace -tr nnUNetTrainer -c 2d -p nnUNetPlans -chk checkpoint_final.pth -npp 3 -nps 3 -device cuda --disable_progress_bar -num_parts 1 -part_id 0 -f 0",
+          "device": "cuda",
+          "duration_sec": 67.5208,
+          "gpu_after": {
+            "available": true,
+            "gpus": [
+              {
+                "index": 0,
+                "memory_total_mb": 40960,
+                "memory_used_mb": 1,
+                "name": "NVIDIA A100-SXM4-40GB",
+                "utilization_gpu_pct": 0
+              }
+            ]
+          },
+          "gpu_before": {
+            "available": true,
+            "gpus": [
+              {
+                "index": 0,
+                "memory_total_mb": 40960,
+                "memory_used_mb": 1,
+                "name": "NVIDIA A100-SXM4-40GB",
+                "utilization_gpu_pct": 0
+              }
+            ]
+          },
+          "image_count": 8,
+          "images_per_sec": 0.1185,
+          "num_parts": 1,
+          "part_id": 0,
+          "returncode": 0,
+          "stderr_tail": "",
+          "stdout_tail": "g. If this is not intended, please read documentation/setting_up_paths.md for information on how to set this up.\nnnUNet_raw is not defined and nnU-Net can only be used on data for which preprocessed files are already present on your system. nnU-Net cannot be used for experiment planning and preprocessing like this. If this is not intended, please read documentation/setting_up_paths.md for information on how to set this up properly.\nnnUNet_preprocessed is not defined and nnU-Net can not be used for preprocessing or training. If this is not intended, please read documentation/setting_up_paths.md for information on how to set this up.\n\nPredicting 00000_1000_6586263_1:\nperform_everything_on_device: True\nsending off prediction to background worker for resampling and export\ndone with 00000_1000_6586263_1\n\nPredicting 00001_1001_6586263_1:\nperform_everything_on_device: True\nsending off prediction to background worker for resampling and export\ndone with 00001_1001_6586263_1\n\nPredicting 00002_1002_2682032_1:\nperform_everything_on_device: True\nsending off prediction to background worker for resampling and export\ndone with 00002_1002_2682032_1\n\nPredicting 00003_1003_2682032_1:\nperform_everything_on_device: True\nsending off prediction to background worker for resampling and export\ndone with 00003_1003_2682032_1\n\nPredicting 00004_1004_2682032_1:\nperform_everything_on_device: True\nsending off prediction to background worker for resampling and export\ndone with 00004_1004_2682032_1\n\nPredicting 00005_1005_5375938_1:\nperform_everything_on_device: True\nsending off prediction to background worker for resampling and export\ndone with 00005_1005_5375938_1\n\nPredicting 00006_1006_5375938_1:\nperform_everything_on_device: True\nsending off prediction to background worker for resampling and export\ndone with 00006_1006_5375938_1\n\nPredicting 00007_1007_5375938_1:\nperform_everything_on_device: True\nsending off prediction to background worker for resampling and export\ndone with 00007_1007_5375938_1\n"
+        }
+      ],
+      "started_at": "2026-05-30T16:35:27.759121+00:00",
+      "status": "completed"
+    },
+    {
+      "detail": {
+        "digitization_phase_logging_enabled": true,
+        "digitization_timing_enabled": true,
+        "digitization_timing_log_path": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/digitization_timings.jsonl",
+        "digitize_num_workers": 1,
+        "digitized_dir": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/digitized",
+        "progress": {
+          "active_images": 1,
+          "elapsed_sec": 1078.5,
+          "latest_record_id": "00005_1005_5375938_1",
+          "latest_status": "completed",
+          "processed_images": 6,
+          "queued_images": 1,
+          "reused_images": 0,
+          "running_record_ids": [
+            "00006_1006_5375938_1"
+          ],
+          "total_images": 8
+        },
+        "segmentation_workspace_dir": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/segmentation_workspace"
+      },
+      "duration_sec": null,
+      "error": null,
+      "finished_at": null,
+      "name": "digitize_predictions",
+      "result": null,
+      "started_at": "2026-05-30T16:36:35.338202+00:00",
+      "status": "running"
+    },
+    {
+      "detail": null,
+      "duration_sec": null,
+      "error": null,
+      "finished_at": null,
+      "name": "collect_output_inventory",
+      "result": null,
+      "started_at": null,
+      "status": "pending"
+    },
+    {
+      "detail": null,
+      "duration_sec": null,
+      "error": null,
+      "finished_at": null,
+      "name": "write_summary",
+      "result": null,
+      "started_at": null,
+      "status": "pending"
+    }
+  ],
+  "started_at": "2026-05-30T16:35:27.273138+00:00",
+  "status": "running",
+  "summary_path": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/run_summary.json",
+  "total_stages": 7,
+  "updated_at": "2026-05-30T16:54:34.487971+00:00",
+  "workflow": "ecg_digitiser_batch"
+}

@@ -502,6 +502,26 @@ def test_resolve_segmentation_device_slots_maps_cuda_indices() -> None:
     ]
 
 
+def test_resolve_trace_debug_record_ids_applies_filters_and_caps() -> None:
+    staged_df = pd.DataFrame(
+        [
+            {"record_id": "case-a"},
+            {"record_id": "case-b"},
+            {"record_id": "case-c"},
+        ]
+    )
+
+    assert batch_module.resolve_trace_debug_record_ids(staged_df, {"enabled": False}) == set()
+    assert batch_module.resolve_trace_debug_record_ids(
+        staged_df,
+        {"enabled": True, "record_ids": ["case-b", "missing"], "max_records": 1},
+    ) == {"case-b"}
+    assert batch_module.resolve_trace_debug_record_ids(
+        staged_df,
+        {"enabled": True, "record_ids": [], "max_records": 2},
+    ) == {"case-a", "case-b"}
+
+
 def test_digitize_prediction_rows_reports_count_progress_and_preserves_row_order(
     tmp_path: Path,
     monkeypatch,
@@ -546,12 +566,14 @@ def test_digitize_prediction_rows_reports_count_progress_and_preserves_row_order
         hybrid_bundle=None,
         postprocess_mode="viterbi_trace",
         trace_cfg={},
+        trace_debug_cfg=None,
         profiling_mode="stage+gpu",
         profiler_trace_dir=tmp_path / "profiler-traces",
         profiling_enabled=False,
         torch_profiler_max_images=4,
         allow_failures=False,
         resume_existing=False,
+        trace_debug_root_dir=None,
         max_workers=3,
         progress_callback=lambda completed, total, result: progress_updates.append(
             (completed, total, str(result["record_id"]))
@@ -601,12 +623,14 @@ def test_digitize_prediction_rows_reports_parallel_heartbeat_progress(
         hybrid_bundle=None,
         postprocess_mode="viterbi_trace",
         trace_cfg={},
+        trace_debug_cfg=None,
         profiling_mode="stage+gpu",
         profiler_trace_dir=tmp_path / "profiler-traces",
         profiling_enabled=False,
         torch_profiler_max_images=4,
         allow_failures=False,
         resume_existing=False,
+        trace_debug_root_dir=None,
         max_workers=2,
         progress_interval_sec=0.01,
         status_callback=lambda detail, message: status_updates.append((detail, message)),
@@ -660,12 +684,14 @@ def test_digitize_prediction_rows_writes_timing_profiles_when_enabled(
         hybrid_bundle=None,
         postprocess_mode="viterbi_trace",
         trace_cfg={},
+        trace_debug_cfg=None,
         profiling_mode="stage+gpu",
         profiler_trace_dir=tmp_path / "profiler-traces",
         profiling_enabled=False,
         torch_profiler_max_images=4,
         allow_failures=False,
         resume_existing=False,
+        trace_debug_root_dir=None,
         max_workers=2,
         timing_log_path=timing_log_path,
     )
@@ -711,12 +737,14 @@ def test_digitize_prediction_rows_skips_timing_profiles_when_disabled(
         hybrid_bundle=None,
         postprocess_mode="viterbi_trace",
         trace_cfg={},
+        trace_debug_cfg=None,
         profiling_mode="stage+gpu",
         profiler_trace_dir=tmp_path / "profiler-traces",
         profiling_enabled=False,
         torch_profiler_max_images=4,
         allow_failures=False,
         resume_existing=False,
+        trace_debug_root_dir=None,
         max_workers=1,
         timing_log_path=None,
     )
@@ -776,12 +804,14 @@ def test_digitize_prediction_rows_reuses_existing_outputs_when_resume_enabled(
         hybrid_bundle=None,
         postprocess_mode="viterbi_trace",
         trace_cfg={},
+        trace_debug_cfg=None,
         profiling_mode="stage+gpu",
         profiler_trace_dir=tmp_path / "profiler-traces",
         profiling_enabled=False,
         torch_profiler_max_images=4,
         allow_failures=False,
         resume_existing=True,
+        trace_debug_root_dir=None,
         max_workers=2,
     )
 

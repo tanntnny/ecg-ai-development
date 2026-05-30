@@ -1,0 +1,11 @@
+{
+    "folder_with_segs_from_prev_stage": null,
+    "list_of_lists_or_source_folder": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/run_input",
+    "num_parts": 1,
+    "num_processes_preprocessing": 3,
+    "num_processes_segmentation_export": 3,
+    "output_folder_or_list_of_truncated_output_files": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/segmentation_workspace",
+    "overwrite": true,
+    "part_id": 0,
+    "save_probabilities": false
+}

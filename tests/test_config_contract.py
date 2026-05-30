@@ -114,6 +114,8 @@ def test_ecg_digitiser_infer_batch_smoke_preset_targets_traced_external_inferenc
     assert cfg.inference.params["digitization_timing_enabled"] is True
     assert cfg.inference.params["digitization_phase_logging_enabled"] is True
     assert cfg.inference.params["digitization_progress_interval_sec"] == 10
+    assert cfg.inference.params["trace"]["debug"]["enabled"] is True
+    assert cfg.inference.params["trace"]["debug"]["max_records"] == 8
     assert cfg.inference.params["resume_existing"] is False
     assert cfg.inference.params["overwrite_run_output"] is True
     assert cfg.inference.params["profiling_enabled"] is True
