@@ -8,6 +8,7 @@ from rich.console import Console
 from rich.table import Table
 
 from .config import load_preset, merge_stage_config, to_namespace
+from utils.logging import print_kv
 
 
 PIPELINE_MODULES = {
@@ -39,9 +40,17 @@ def run_pipeline(pipeline_name: str, preset_path: str | Path, console: Console |
     if pipeline_cfg.get("preset_name"):
         table.add_row("Preset Name", str(pipeline_cfg["preset_name"]))
     console.print(table)
+    print_kv(
+        "workflow.start",
+        {
+            "pipeline": pipeline_name,
+            "preset": Path(preset_path).expanduser().resolve(),
+        },
+        target_console=console,
+    )
 
     module.run(to_namespace({"pipeline": pipeline_cfg}))
-    console.print(f"[green]Completed pipeline:[/green] {pipeline_name}")
+    print_kv("workflow.complete", {"pipeline": pipeline_name}, style="green", target_console=console)
 
 
 def build_parser() -> argparse.ArgumentParser:

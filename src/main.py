@@ -12,7 +12,7 @@ from engines import resolve_engine
 from pipeline.ecg_digitiser_support import normalize_path
 from slurm import SlurmError, SlurmOverrides, format_sbatch_command, submit_sbatch
 from utils.configs import ConfigError, PresetConfig, load_config, write_resolved_config
-from utils.logging import show_logs
+from utils.logging import print_kv, show_logs
 from utils.paths import ensure_run_dirs
 from utils.rich import console
 from utils.run_info import write_run_info
@@ -62,14 +62,14 @@ def load_runtime_config(preset: Path) -> PresetConfig:
         write_run_info(cfg, argv=["python", "src/main.py", *sys.argv[1:]])
         return cfg
     except ConfigError as exc:
-        console.print(f"[red]Config error:[/red] {exc}")
+        print_kv("workflow.config_error", {"error": str(exc), "preset": preset}, style="red")
         raise typer.Exit(1) from exc
 
 
 def _skip_disabled(stage_name: str, enabled: bool) -> bool:
     if enabled:
         return False
-    console.print(f"[yellow]{stage_name} disabled by preset; nothing to do.[/yellow]")
+    print_kv("stage.skip", {"stage": stage_name, "reason": "disabled_by_preset"}, style="yellow")
     return True
 
 
@@ -78,7 +78,7 @@ def run_download(cfg: PresetConfig) -> None:
         return
     data_module = resolve_data_module(cfg.data.name)
     data_module.download_data(cfg)
-    console.print(f"[green]Downloaded data for[/green] {cfg.id}")
+    print_kv("stage.complete", {"stage": "download", "preset": cfg.id}, style="green")
 
 
 def run_prepare(cfg: PresetConfig) -> None:
@@ -86,7 +86,7 @@ def run_prepare(cfg: PresetConfig) -> None:
         return
     data_module = resolve_data_module(cfg.data.name)
     data_module.prepare_data(cfg)
-    console.print(f"[green]Prepared data for[/green] {cfg.id}")
+    print_kv("stage.complete", {"stage": "prepare", "preset": cfg.id}, style="green")
 
 
 def _require_prepare_outputs_for_train(cfg: PresetConfig) -> None:
@@ -156,9 +156,10 @@ def _ensure_prepare_outputs_for_inference(cfg: PresetConfig) -> None:
             f"Inference input directory is missing or empty for {cfg.id}: {inference_input_dir}. "
             f"Prepare is enabled but writes to a different directory: {prepare_output_dir}."
         )
-    console.print(
-        f"[yellow]Inference inputs missing for[/yellow] {cfg.id}. "
-        "[yellow]Running prepare first.[/yellow]"
+    print_kv(
+        "workflow.auto_prepare",
+        {"preset": cfg.id, "stage": "inference", "reason": "missing_input_dir"},
+        style="yellow",
     )
     run_prepare(cfg)
 
@@ -259,12 +260,12 @@ def submit(
             dry_run=dry_run,
         )
     except (ConfigError, SlurmError) as exc:
-        console.print(f"[red]Submit error:[/red] {exc}")
+        print_kv("submit.error", {"stage": stage, "error": str(exc)}, style="red")
         raise typer.Exit(1) from exc
 
     console.print(format_sbatch_command(result.command), soft_wrap=True)
     if result.job_id:
-        console.print(f"[green]Submitted Slurm job[/green] {result.job_id}")
+        print_kv("submit.complete", {"stage": stage, "job_id": result.job_id}, style="green")
 
 
 @command("log")

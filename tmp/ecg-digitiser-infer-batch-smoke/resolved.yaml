@@ -123,6 +123,9 @@ inference:
     profiling_enabled: true
     postprocess_mode: viterbi_trace
     trace:
+      debug:
+        enabled: true
+        max_records: 8
       x_outlier_k: 6.0
       x_outlier_min_points: 20
       x_outlier_max_remove_ratio: 0.15

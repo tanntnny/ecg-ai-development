@@ -26,6 +26,7 @@ from src.pipeline.ecg_digitiser_support import (
     shell_join,
     write_json,
 )
+from src.utils.logging import print_kv
 
 
 SCISPACY_MODEL_NAME = "en_core_sci_sm"
@@ -484,4 +485,9 @@ def run(cfg: Any) -> None:
     summary_path = work_dir / "run_summary.json"
     tracker.run_stage("write_summary", lambda: write_json(summary_path, preparation_summary), detail={"path": summary_path})
     tracker.complete_run(summary=preparation_summary)
-    console.print(f"[green]Completed ECG digitiser preparation.[/green] Summary: {summary_path}")
+    print_kv(
+        "workflow.summary",
+        {"workflow": "prepare_ecg_digitiser_data", "summary_path": summary_path},
+        style="green",
+        target_console=console,
+    )

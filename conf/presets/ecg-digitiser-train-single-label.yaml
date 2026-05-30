@@ -1,0 +1,50 @@
+id: ecg-digitiser-train-single-label
+description: Train a native Lightning ECG digitiser segmentation model with a single foreground signal label.
+engine: lightning
+data:
+  name: ecg_digitiser
+  batch_size: 128
+  num_workers: 16
+  params:
+    dataset_root: outputs/ecg-digitiser-prepare-single-label/Dataset500_Signals
+    image_size: [512, 512]
+    pin_memory: true
+model:
+  name: ecg_digitiser
+  params:
+    num_classes: 2
+download:
+  enabled: false
+prepare:
+  enabled: false
+train:
+  enabled: true
+  trainer:
+    max_epochs: 20
+    accelerator: gpu
+    devices: 1
+    precision: bf16-mixed
+    strategy:
+      name: auto
+eval:
+  enabled: false
+  checkpoint: best
+  metrics: []
+inference:
+  enabled: false
+  checkpoint: best
+slurm:
+  enabled: true
+  account: null
+  partition: gpu
+  qos: null
+  time: 08:00:00
+  nodes: 1
+  ntasks_per_node: 1
+  gpus_per_node: 1
+  cpus_per_task: 32
+  mem: 64G
+  constraint: a100
+  output: logs/%x-%j.out
+  error: logs/%x-%j.err
+  use_srun: false

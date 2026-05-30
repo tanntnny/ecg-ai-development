@@ -17,6 +17,7 @@ rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.pipeline.config import load_preset, merge_stage_config
 from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, run_command, shell_join, read_json
+from src.utils.logging import build_check_table, print_kv
 
 
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
@@ -337,11 +338,16 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             model_results_dir=model_results_dir,
             digitize_entrypoint=digitize_entrypoint,
         )
-        console.print("[bold]Preflight[/bold]")
-        console.print(
-            "Inference runs in a subprocess, so dependency checks also run in a subprocess using the same interpreter."
+        print_kv(
+            "preflight.start",
+            {
+                "workflow": "eval_ecg_digitiser",
+                "note": "dependency checks use the same interpreter as subprocess inference",
+            },
+            style="cyan",
+            target_console=console,
         )
-        console.print(preflight_df.to_string(index=False))
+        console.print(build_check_table("Preflight Checks", preflight_df.to_dict("records")))
         assert_preflight_ready(preflight_df)
     except Exception as exc:
         tracker.fail_stage("preflight", exc)
@@ -426,7 +432,12 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         detail={"work_dir": work_dir},
     )
     tracker.complete_run(summary=summary)
-    console.print(f"[green]Completed ECG digitizer eval.[/green] Summary: {work_dir / 'run_summary.json'}")
+    print_kv(
+        "workflow.summary",
+        {"workflow": "eval_ecg_digitiser", "summary_path": work_dir / "run_summary.json"},
+        style="green",
+        target_console=console,
+    )
 
 
 def main() -> None:

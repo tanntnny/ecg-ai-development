@@ -1,4 +1,5 @@
 {
+  "debug_dir": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/trace_debug/00005_1005_5375938_1",
   "fallback_leads": [
     "I",
     "III"
@@ -9,7 +10,11 @@
       "raw_points": 0,
       "removed_x_outliers": 0,
       "removed_y_outliers": 0,
-      "status": "fallback"
+      "status": "fallback",
+      "timings_sec": {
+        "per_lead_total_sec": 0.01373,
+        "points_from_mask_sec": 0.013722
+      }
     },
     "II": {
       "end_prior": 1353.0,
@@ -21,6 +26,17 @@
       "signal_samples": 1250,
       "start_prior": 210.0,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.047346,
+        "hint_track_sec": 0.02657,
+        "per_lead_total_sec": 28.190291,
+        "points_from_mask_sec": 0.042804,
+        "roi_build_sec": 2.3e-05,
+        "signal_resample_sec": 0.000184,
+        "viterbi_dp_sec": 28.001823,
+        "x_outlier_filter_sec": 0.000267,
+        "y_outlier_filter_sec": 0.061586
+      },
       "x_bounds": [
         303,
         3058
@@ -35,7 +51,11 @@
       "raw_points": 0,
       "removed_x_outliers": 0,
       "removed_y_outliers": 0,
-      "status": "fallback"
+      "status": "fallback",
+      "timings_sec": {
+        "per_lead_total_sec": 0.012286,
+        "points_from_mask_sec": 0.012281
+      }
     },
     "V1": {
       "end_prior": 21.75,
@@ -47,6 +67,17 @@
       "signal_samples": 1250,
       "start_prior": 883.5555419921875,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.008026,
+        "hint_track_sec": 0.004645,
+        "per_lead_total_sec": 5.564123,
+        "points_from_mask_sec": 0.018449,
+        "roi_build_sec": 2.1e-05,
+        "signal_resample_sec": 0.000159,
+        "viterbi_dp_sec": 5.520777,
+        "x_outlier_filter_sec": 0.000182,
+        "y_outlier_filter_sec": 0.01053
+      },
       "x_bounds": [
         2451,
         3239
@@ -66,6 +97,17 @@
       "signal_samples": 1250,
       "start_prior": 580.75,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.067085,
+        "hint_track_sec": 0.021977,
+        "per_lead_total_sec": 35.51956,
+        "points_from_mask_sec": 0.038617,
+        "roi_build_sec": 2.9e-05,
+        "signal_resample_sec": 0.000209,
+        "viterbi_dp_sec": 35.327017,
+        "x_outlier_filter_sec": 0.000245,
+        "y_outlier_filter_sec": 0.051722
+      },
       "x_bounds": [
         195,
         3569
@@ -85,6 +127,17 @@
       "signal_samples": 1250,
       "start_prior": 205.5,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.028046,
+        "hint_track_sec": 0.003286,
+        "per_lead_total_sec": 17.698371,
+        "points_from_mask_sec": 0.017485,
+        "roi_build_sec": 2.4e-05,
+        "signal_resample_sec": 0.000178,
+        "viterbi_dp_sec": 17.637204,
+        "x_outlier_filter_sec": 0.00019,
+        "y_outlier_filter_sec": 0.00775
+      },
       "x_bounds": [
         192,
         2733
@@ -104,6 +157,17 @@
       "signal_samples": 1250,
       "start_prior": 966.0,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.002219,
+        "hint_track_sec": 0.003478,
+        "per_lead_total_sec": 1.808681,
+        "points_from_mask_sec": 0.016141,
+        "roi_build_sec": 2e-05,
+        "signal_resample_sec": 0.000151,
+        "viterbi_dp_sec": 1.777935,
+        "x_outlier_filter_sec": 0.000193,
+        "y_outlier_filter_sec": 0.008039
+      },
       "x_bounds": [
         1636,
         2487
@@ -123,6 +187,17 @@
       "signal_samples": 1250,
       "start_prior": 1336.25,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.03371,
+        "hint_track_sec": 0.019221,
+        "per_lead_total_sec": 20.147153,
+        "points_from_mask_sec": 0.036529,
+        "roi_build_sec": 2.6e-05,
+        "signal_resample_sec": 0.000185,
+        "viterbi_dp_sec": 20.003645,
+        "x_outlier_filter_sec": 0.000259,
+        "y_outlier_filter_sec": 0.046144
+      },
       "x_bounds": [
         196,
         3136
@@ -142,6 +217,17 @@
       "signal_samples": 1250,
       "start_prior": 964.5,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.014771,
+        "hint_track_sec": 0.000596,
+        "per_lead_total_sec": 10.551151,
+        "points_from_mask_sec": 0.012894,
+        "roi_build_sec": 2e-05,
+        "signal_resample_sec": 0.000165,
+        "viterbi_dp_sec": 10.519421,
+        "x_outlier_filter_sec": 0.000186,
+        "y_outlier_filter_sec": 0.000879
+      },
       "x_bounds": [
         685,
         2547
@@ -161,6 +247,17 @@
       "signal_samples": 1250,
       "start_prior": 956.8055725097656,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.01574,
+        "hint_track_sec": 0.004173,
+        "per_lead_total_sec": 11.866033,
+        "points_from_mask_sec": 0.019826,
+        "roi_build_sec": 2e-05,
+        "signal_resample_sec": 0.000181,
+        "viterbi_dp_sec": 11.813442,
+        "x_outlier_filter_sec": 0.000194,
+        "y_outlier_filter_sec": 0.009704
+      },
       "x_bounds": [
         1123,
         3218
@@ -180,6 +277,17 @@
       "signal_samples": 1250,
       "start_prior": 588.8214111328125,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.027937,
+        "hint_track_sec": 0.00752,
+        "per_lead_total_sec": 19.638811,
+        "points_from_mask_sec": 0.020503,
+        "roi_build_sec": 1.7e-05,
+        "signal_resample_sec": 0.000245,
+        "viterbi_dp_sec": 19.560882,
+        "x_outlier_filter_sec": 0.000189,
+        "y_outlier_filter_sec": 0.017225
+      },
       "x_bounds": [
         1066,
         3220
@@ -199,6 +307,17 @@
       "signal_samples": 1250,
       "start_prior": 849.8571166992188,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.000252,
+        "hint_track_sec": 0.000177,
+        "per_lead_total_sec": 0.129022,
+        "points_from_mask_sec": 0.012364,
+        "roi_build_sec": 2.2e-05,
+        "signal_resample_sec": 8e-05,
+        "viterbi_dp_sec": 0.115687,
+        "x_outlier_filter_sec": 5e-06,
+        "y_outlier_filter_sec": 0.000229
+      },
       "x_bounds": [
         3568,
         3591
@@ -212,5 +331,9 @@
   "mv_per_pixel": 0.003110071656050956,
   "postprocess_mode": "viterbi_trace",
   "sec_per_pixel": 0.0012440286624203823,
-  "status": "ok"
+  "status": "ok",
+  "timings_sec": {
+    "cut_binary_sec": 0.307364,
+    "scale_estimation_sec": 0.00012
+  }
 }

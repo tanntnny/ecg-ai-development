@@ -20,6 +20,7 @@ from rich.table import Table
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.pipeline.ecg_digitiser_support import StageProgressTracker, write_json
+from src.utils.logging import print_kv
 
 
 PTBXL_VERSION = "1.0.3"
@@ -338,4 +339,9 @@ def run(cfg: Any) -> None:
             "download_summary": download_summary,
         }
     )
-    console.print(f"[green]Prepared ECG digitiser source data.[/green] Manifest: {manifest_path}")
+    print_kv(
+        "workflow.summary",
+        {"workflow": "download_ecg_digitiser_data", "manifest_path": manifest_path},
+        style="green",
+        target_console=console,
+    )

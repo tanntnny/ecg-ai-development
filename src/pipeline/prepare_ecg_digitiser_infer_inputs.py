@@ -20,9 +20,11 @@ from torchvision.io import write_png
 try:
     from src.pipeline.ecg_digitiser_crop_and_rotate import build_crop_and_rotate_config, crop_and_rotate_image
     from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
+    from src.utils.logging import print_kv
 except ModuleNotFoundError:
     from pipeline.ecg_digitiser_crop_and_rotate import build_crop_and_rotate_config, crop_and_rotate_image
     from pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
+    from utils.logging import print_kv
 
 
 WORKFLOW_NAME = "prepare_ecg_digitiser_infer_inputs"
@@ -338,4 +340,9 @@ def run(cfg: Any) -> None:
     )
 
     tracker.complete_run(summary=summary)
-    console.print(f"[green]Prepared ECG digitiser inference inputs.[/green] Summary: {work_dir / 'prepare_run_summary.json'}")
+    print_kv(
+        "workflow.summary",
+        {"workflow": WORKFLOW_NAME, "summary_path": work_dir / "prepare_run_summary.json"},
+        style="green",
+        target_console=console,
+    )

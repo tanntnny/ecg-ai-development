@@ -8,6 +8,8 @@ from typing import Any
 
 import pandas as pd
 
+from utils.logging import print_kv
+
 
 LEAD_ORDER = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
 LEAD_SET = set(LEAD_ORDER)
@@ -207,21 +209,32 @@ def _run_build(
     out_df = pd.DataFrame(output_rows, columns=["id", "wav", "lead", "sex", "age", "cv_risk"])
     out_df.to_csv(csv_path, index=False)
 
-    print(f"Wrote CSV: {csv_path}")
-    print(f"Excel ID column: {id_column}")
-    print(f"Total WAV files scanned: {total_wavs}")
-    print(f"Invalid WAV filename pattern skipped: {len(invalid_filenames)}")
-    print(f"Parsed IDs from filenames: {stats['ids_total_parsed']}")
-    print(f"Dropped IDs (not found in Excel by ID column): {stats['ids_not_in_excel']}")
-    print(f"Dropped IDs (missing sex/age/cv in Excel): {stats['ids_missing_metadata']}")
-    print(f"Dropped IDs (not exactly 12 leads): {stats['ids_not_exact_12']}")
-    print(f"Kept IDs: {stats['ids_kept']}")
-    print(f"Rows written: {len(out_df)}")
-
+    print_kv(
+        "stage.summary",
+        {
+            "stage": "build_ecg_data_csv",
+            "csv_path": csv_path,
+            "excel_id_column": id_column,
+            "wav_files_scanned": total_wavs,
+            "invalid_filenames": len(invalid_filenames),
+            "parsed_ids": stats["ids_total_parsed"],
+            "dropped_not_in_excel": stats["ids_not_in_excel"],
+            "dropped_missing_metadata": stats["ids_missing_metadata"],
+            "dropped_not_exact_12": stats["ids_not_exact_12"],
+            "kept_ids": stats["ids_kept"],
+            "rows_written": len(out_df),
+        },
+        style="green",
+    )
     if invalid_filenames:
-        print("Examples of invalid filenames:")
-        for item in invalid_filenames[:10]:
-            print(f"  - {item}")
+        print_kv(
+            "stage.warning",
+            {
+                "stage": "build_ecg_data_csv",
+                "invalid_filename_examples": invalid_filenames[:10],
+            },
+            style="yellow",
+        )
 
 
 def run(cfg: Any) -> None:

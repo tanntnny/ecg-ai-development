@@ -29,6 +29,7 @@ from src.pipeline.shared import (
     sanitize_name,
 )
 from utils.configs import PresetConfig
+from utils.logging import print_kv
 
 
 WORKFLOW_MODULES = {
@@ -260,9 +261,16 @@ def run_points_csv_mode(cfg: Any) -> None:
         torch.save(tensor.float(), save_path)
         processed_count += 1
 
-    print(f"Point CSV samples written: {processed_count}")
-    print(f"Point CSV samples skipped: {skipped_count}")
-    print(f"Preprocessed dir: {output_dir}")
+    print_kv(
+        "stage.summary",
+        {
+            "stage": "preprocess_ecg.points_csv",
+            "samples_written": processed_count,
+            "samples_skipped": skipped_count,
+            "output_dir": output_dir,
+        },
+        style="green",
+    )
 
 
 def run_wav_manifest_mode(cfg: Any) -> None:
@@ -352,13 +360,20 @@ def run_wav_manifest_mode(cfg: Any) -> None:
     out_path = output_dir / "data_config.csv"
     out_df.to_csv(out_path, index=False)
 
-    print(f"Input rows: {len(df)}")
-    print(f"Samples written: {len(out_df)}")
-    print(f"Skipped samples (not exact 12 leads): {skipped_missing_leads}")
-    print(f"Skipped samples (missing wav): {skipped_missing_wav}")
-    print(f"Wrote metadata CSV: {out_path}")
-    print(f"Records dir: {records_dir}")
-    print(f"Preprocessed dir: {output_dir}")
+    print_kv(
+        "stage.summary",
+        {
+            "stage": "preprocess_ecg.wav_manifest",
+            "input_rows": len(df),
+            "samples_written": len(out_df),
+            "skipped_missing_leads": skipped_missing_leads,
+            "skipped_missing_wav": skipped_missing_wav,
+            "metadata_csv": out_path,
+            "records_dir": records_dir,
+            "output_dir": output_dir,
+        },
+        style="green",
+    )
 
 
 def load_ecg_metadata(

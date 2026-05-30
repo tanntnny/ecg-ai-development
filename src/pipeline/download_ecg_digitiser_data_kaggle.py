@@ -16,6 +16,7 @@ rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.pipeline import download_ecg_digitiser_data as physio_download_module
 from src.pipeline.ecg_digitiser_support import StageProgressTracker
+from src.utils.logging import print_kv
 
 
 KAGGLE_DATASET = "khyeh0719/ptb-xl-dataset"
@@ -277,4 +278,9 @@ def run(cfg: Any) -> None:
             "download_summary": download_summary,
         }
     )
-    console.print(f"[green]Prepared ECG digitiser source data.[/green] Manifest: {manifest_path}")
+    print_kv(
+        "workflow.summary",
+        {"workflow": "download_ecg_digitiser_data_kaggle", "manifest_path": manifest_path},
+        style="green",
+        target_console=console,
+    )

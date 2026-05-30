@@ -57,6 +57,7 @@ from src.pipeline.segmentation_trace import (
     build_trace_debug_config,
     extract_waveforms_from_segmentation_mask,
 )
+from src.utils.logging import build_check_table, print_kv
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1101,14 +1102,18 @@ def process_prediction_row(
 
     def timed_call(name: str, func: Callable[[], Any]) -> Any:
         if phase_logging_enabled:
-            print(f"[digitize-phase] {record_id} start {name}")
+            print_kv("digitize.phase_start", {"record_id": record_id, "phase": name}, style="cyan")
         started = time.perf_counter()
         result = func()
         elapsed_sec = round(time.perf_counter() - started, 4)
         if phase_durations_sec is not None:
             phase_durations_sec[name] = elapsed_sec
         if phase_logging_enabled:
-            print(f"[digitize-phase] {record_id} done {name} ({elapsed_sec:.4f}s)")
+            print_kv(
+                "digitize.phase_complete",
+                {"record_id": record_id, "phase": name, "duration_sec": elapsed_sec},
+                style="green",
+            )
         return result
 
     staged_input_path = Path(str(row["staged_input_path"]))
@@ -1847,8 +1852,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             helper_module_path=helper_module_path,
             dataset_name=dataset_name,
         )
-        console.print("[bold]Preflight[/bold]")
-        console.print(preflight_df.to_string(index=False))
+        print_kv("preflight.start", {"workflow": "ecg_digitiser_batch"}, target_console=console)
+        console.print(build_check_table("Preflight Checks", preflight_df.to_dict("records")))
         assert_preflight_ready(preflight_df)
     except Exception as exc:
         tracker.fail_stage("preflight", exc)
@@ -2421,7 +2426,12 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     )
 
     tracker.complete_run(summary=summary)
-    console.print(f"[green]Completed batched ECG digitizer inference.[/green] Summary: {work_dir / 'run_summary.json'}")
+    print_kv(
+        "workflow.summary",
+        {"workflow": "ecg_digitiser_batch", "summary_path": work_dir / "run_summary.json"},
+        style="green",
+        target_console=console,
+    )
 
 
 def main() -> None:

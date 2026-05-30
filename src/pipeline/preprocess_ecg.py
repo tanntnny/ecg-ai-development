@@ -13,6 +13,7 @@ from scipy.io import wavfile
 from tqdm import tqdm
 
 from .shared import LEAD_ORDER, LEAD_SET, ensure_required_columns, first_present, resolve_path, sanitize_name
+from utils.logging import print_kv
 
 
 def _bandpass_filter(signal: np.ndarray, fs: int, low_hz: float, high_hz: float, order: int) -> np.ndarray:
@@ -139,9 +140,16 @@ def _run_points_csv_mode(cfg: Any) -> None:
         torch.save(tensor.float(), save_path)
         processed_count += 1
 
-    print(f"Point CSV samples written: {processed_count}")
-    print(f"Point CSV samples skipped: {skipped_count}")
-    print(f"Preprocessed dir: {output_dir}")
+    print_kv(
+        "stage.summary",
+        {
+            "stage": "preprocess_ecg.points_csv",
+            "samples_written": processed_count,
+            "samples_skipped": skipped_count,
+            "output_dir": output_dir,
+        },
+        style="green",
+    )
 
 
 def _run_wav_manifest_mode(cfg: Any) -> None:
@@ -231,13 +239,20 @@ def _run_wav_manifest_mode(cfg: Any) -> None:
     out_path = output_dir / "data_config.csv"
     out_df.to_csv(out_path, index=False)
 
-    print(f"Input rows: {len(df)}")
-    print(f"Samples written: {len(out_df)}")
-    print(f"Skipped samples (not exact 12 leads): {skipped_missing_leads}")
-    print(f"Skipped samples (missing wav): {skipped_missing_wav}")
-    print(f"Wrote metadata CSV: {out_path}")
-    print(f"Records dir: {records_dir}")
-    print(f"Preprocessed dir: {output_dir}")
+    print_kv(
+        "stage.summary",
+        {
+            "stage": "preprocess_ecg.wav_manifest",
+            "input_rows": len(df),
+            "samples_written": len(out_df),
+            "skipped_missing_leads": skipped_missing_leads,
+            "skipped_missing_wav": skipped_missing_wav,
+            "metadata_csv": out_path,
+            "records_dir": records_dir,
+            "output_dir": output_dir,
+        },
+        style="green",
+    )
 
 
 def run(cfg: Any) -> None:

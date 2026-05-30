@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from utils.logging import print_kv
+
 
 def normalize_path(raw_value: str | Path | None, base_dir: Path) -> Path | None:
     if raw_value is None:
@@ -71,6 +73,7 @@ class StageProgressTracker:
         resume_existing: bool = False,
     ) -> None:
         self.work_dir = work_dir
+        self.workflow = workflow
         self.console = console
         self.progress_path = work_dir / "progress.json"
         self.summary_path = work_dir / summary_filename
@@ -158,9 +161,10 @@ class StageProgressTracker:
         )
         write_json(self.progress_path, self.state)
 
-    def _print(self, message: str, style: str = "cyan") -> None:
-        if self.console is not None:
-            self.console.print(f"[{style}]{message}[/{style}]")
+    def _print(self, label: str, fields: dict[str, Any] | None = None, *, style: str = "cyan") -> None:
+        if self.console is None:
+            return
+        print_kv(label, fields, style=style, target_console=self.console)
 
     def start_stage(self, name: str, *, detail: Any | None = None) -> None:
         stage = self._stage(name)
@@ -173,7 +177,14 @@ class StageProgressTracker:
         stage["error"] = None
         self.state["current_stage"] = name
         index = self.stage_order.index(name) + 1
-        self._print(f"[{index}/{len(self.stage_order)}] Starting {name}")
+        self._print(
+            "stage.start",
+            {
+                "workflow": self.workflow,
+                "stage": name,
+                "position": f"{index}/{len(self.stage_order)}",
+            },
+        )
         self._write()
 
     def reset_stages_from(self, name: str) -> None:
@@ -208,7 +219,7 @@ class StageProgressTracker:
         if result is not None:
             stage["result"] = _merge_json_value(stage.get("result"), result)
         if message:
-            self._print(message, style=style)
+            self._print(message, {"workflow": self.workflow, "stage": name}, style=style)
         self._write()
 
     def complete_stage(self, name: str, *, result: Any | None = None, detail: Any | None = None) -> None:
@@ -224,7 +235,15 @@ class StageProgressTracker:
             finish_dt = datetime.fromisoformat(stage["finished_at"])
             stage["duration_sec"] = round((finish_dt - start_dt).total_seconds(), 4)
         self.state["current_stage"] = None
-        self._print(f"Completed {name}", style="green")
+        self._print(
+            "stage.complete",
+            {
+                "workflow": self.workflow,
+                "stage": name,
+                "duration_sec": stage["duration_sec"],
+            },
+            style="green",
+        )
         self._write()
 
     def reuse_stage(self, name: str, *, detail: Any | None = None, message: str | None = None) -> Any:
@@ -233,7 +252,7 @@ class StageProgressTracker:
             stage["detail"] = _merge_json_value(stage.get("detail"), detail)
         self.state["current_stage"] = None
         if message:
-            self._print(message, style="yellow")
+            self._print(message, {"workflow": self.workflow, "stage": name}, style="yellow")
         self._write()
         return stage.get("result")
 
@@ -246,6 +265,15 @@ class StageProgressTracker:
         stage["detail"] = _coerce_json_value(detail)
         stage["result"] = _coerce_json_value(result)
         stage["error"] = None
+        self._print(
+            "stage.skip",
+            {
+                "workflow": self.workflow,
+                "stage": name,
+                "detail": _coerce_json_value(detail),
+            },
+            style="yellow",
+        )
         self._write()
 
     def fail_stage(self, name: str, error: BaseException) -> None:
@@ -265,7 +293,17 @@ class StageProgressTracker:
         self.state["current_stage"] = name
         self.state["finished_at"] = utc_now_iso()
         self.state["duration_sec"] = round(time.time() - self.started_at, 4)
-        self._print(f"Failed {name}: {error}", style="red")
+        self._print(
+            "stage.fail",
+            {
+                "workflow": self.workflow,
+                "stage": name,
+                "error_type": error.__class__.__name__,
+                "error": str(error),
+                "duration_sec": stage["duration_sec"],
+            },
+            style="red",
+        )
         self._write()
 
     def run_stage(self, name: str, func: Any, *, detail: Any | None = None, resume_validator: Any | None = None) -> Any:
@@ -275,12 +313,20 @@ class StageProgressTracker:
                 return self.reuse_stage(
                     name,
                     detail={"resume": {"reused": True, "validated_at": utc_now_iso()}},
-                    message=f"Reusing completed stage {name}",
+                    message="stage.reuse",
                 )
-            self._print(f"Resume validation failed for {name}; rerunning from this stage", style="yellow")
+            self._print(
+                "stage.resume_invalid",
+                {"workflow": self.workflow, "stage": name},
+                style="yellow",
+            )
             self.reset_stages_from(name)
         elif stage["status"] in {"running", "failed"}:
-            self._print(f"Rerunning incomplete stage {name}", style="yellow")
+            self._print(
+                "stage.rerun",
+                {"workflow": self.workflow, "stage": name, "previous_status": stage["status"]},
+                style="yellow",
+            )
             self.reset_stages_from(name)
         self.start_stage(name, detail=detail)
         try:
@@ -298,6 +344,15 @@ class StageProgressTracker:
         self.state["duration_sec"] = round(time.time() - self.started_at, 4)
         if summary is not None:
             self.state["summary"] = _coerce_json_value(summary)
+        self._print(
+            "workflow.complete",
+            {
+                "workflow": self.workflow,
+                "duration_sec": self.state["duration_sec"],
+                "summary_path": self.summary_path,
+            },
+            style="green",
+        )
         self._write()
 
 
@@ -313,8 +368,14 @@ def run_command(
     heartbeat: Any | None = None,
 ) -> subprocess.CompletedProcess[str]:
     cmd_text = shell_join(parts)
+    started_at = time.time()
+    cwd_text = str(cwd) if cwd is not None else None
     if log_output:
-        print(f"$ {cmd_text}")
+        print_kv(
+            "command.start",
+            {"cmd": cmd_text, "cwd": cwd_text, "stream_output": stream_output},
+            style="cyan",
+        )
     if stream_output:
         process = subprocess.Popen(
             [str(part) for part in parts],
@@ -357,7 +418,13 @@ def run_command(
                     open_streams.discard(label)
                     continue
                 if log_output:
-                    print(line, end="")
+                    stream_label = "command.stdout" if label == "stdout" else "command.stderr"
+                    stream_style = "dim" if label == "stdout" else "yellow"
+                    print_kv(
+                        stream_label,
+                        {"line": line.rstrip()},
+                        style=stream_style,
+                    )
             except queue.Empty:
                 if heartbeat is not None and heartbeat_interval_sec:
                     heartbeat()
@@ -381,11 +448,27 @@ def run_command(
             text=True,
             capture_output=True,
         )
-        if log_output:
+    duration_sec = round(time.time() - started_at, 4)
+    stdout_lines = len((completed.stdout or "").splitlines())
+    stderr_lines = len((completed.stderr or "").splitlines())
+    if log_output:
+        log_style = "green" if completed.returncode == 0 else "red"
+        print_kv(
+            "command.complete" if completed.returncode == 0 else "command.fail",
+            {
+                "cmd": cmd_text,
+                "returncode": completed.returncode,
+                "duration_sec": duration_sec,
+                "stdout_lines": stdout_lines,
+                "stderr_lines": stderr_lines,
+            },
+            style=log_style,
+        )
+        if completed.returncode != 0:
             if completed.stdout:
-                print(completed.stdout)
+                print_kv("command.stdout_tail", {"line": completed.stdout.strip()[-2000:]}, style="yellow")
             if completed.stderr:
-                print(completed.stderr)
+                print_kv("command.stderr_tail", {"line": completed.stderr.strip()[-2000:]}, style="red")
     if check and completed.returncode != 0:
         raise subprocess.CalledProcessError(
             completed.returncode,

@@ -1,4 +1,5 @@
 {
+  "debug_dir": "/lustrefs/disk/project/lt200488-prune/ecg/outputs/ecg-digitiser-infer-batch-smoke/trace_debug/00002_1002_2682032_1",
   "fallback_leads": [
     "I"
   ],
@@ -8,7 +9,11 @@
       "raw_points": 0,
       "removed_x_outliers": 0,
       "removed_y_outliers": 0,
-      "status": "fallback"
+      "status": "fallback",
+      "timings_sec": {
+        "per_lead_total_sec": 0.014002,
+        "points_from_mask_sec": 0.013994
+      }
     },
     "II": {
       "end_prior": 1351.6875,
@@ -20,6 +25,17 @@
       "signal_samples": 1250,
       "start_prior": 207.0,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.043488,
+        "hint_track_sec": 0.030851,
+        "per_lead_total_sec": 27.10632,
+        "points_from_mask_sec": 0.047761,
+        "roi_build_sec": 2.7e-05,
+        "signal_resample_sec": 0.000175,
+        "viterbi_dp_sec": 26.907647,
+        "x_outlier_filter_sec": 0.000317,
+        "y_outlier_filter_sec": 0.069736
+      },
       "x_bounds": [
         206,
         3125
@@ -39,6 +55,17 @@
       "signal_samples": 1250,
       "start_prior": 1557.625,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.009783,
+        "hint_track_sec": 0.000321,
+        "per_lead_total_sec": 7.657497,
+        "points_from_mask_sec": 0.012676,
+        "roi_build_sec": 2.2e-05,
+        "signal_resample_sec": 0.000157,
+        "viterbi_dp_sec": 7.632208,
+        "x_outlier_filter_sec": 5e-06,
+        "y_outlier_filter_sec": 0.000496
+      },
       "x_bounds": [
         2789,
         3604
@@ -58,6 +85,17 @@
       "signal_samples": 1250,
       "start_prior": 813.77392578125,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.007953,
+        "hint_track_sec": 0.001201,
+        "per_lead_total_sec": 5.60657,
+        "points_from_mask_sec": 0.014846,
+        "roi_build_sec": 2.1e-05,
+        "signal_resample_sec": 0.000141,
+        "viterbi_dp_sec": 5.57877,
+        "x_outlier_filter_sec": 0.000176,
+        "y_outlier_filter_sec": 0.002183
+      },
       "x_bounds": [
         2421,
         3234
@@ -77,6 +115,17 @@
       "signal_samples": 1250,
       "start_prior": 1583.3134765625,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.072002,
+        "hint_track_sec": 0.020109,
+        "per_lead_total_sec": 39.721081,
+        "points_from_mask_sec": 0.036067,
+        "roi_build_sec": 2.2e-05,
+        "signal_resample_sec": 0.000195,
+        "viterbi_dp_sec": 39.530387,
+        "x_outlier_filter_sec": 0.000238,
+        "y_outlier_filter_sec": 0.04924
+      },
       "x_bounds": [
         0,
         3590
@@ -96,6 +145,17 @@
       "signal_samples": 1250,
       "start_prior": 1385.652587890625,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.047193,
+        "hint_track_sec": 0.003014,
+        "per_lead_total_sec": 30.638542,
+        "points_from_mask_sec": 0.015754,
+        "roi_build_sec": 2.1e-05,
+        "signal_resample_sec": 0.000203,
+        "viterbi_dp_sec": 30.556331,
+        "x_outlier_filter_sec": 0.000189,
+        "y_outlier_filter_sec": 0.006751
+      },
       "x_bounds": [
         0,
         2607
@@ -115,6 +175,17 @@
       "signal_samples": 1250,
       "start_prior": 962.0167541503906,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.004716,
+        "hint_track_sec": 0.004356,
+        "per_lead_total_sec": 4.120398,
+        "points_from_mask_sec": 0.020009,
+        "roi_build_sec": 2.3e-05,
+        "signal_resample_sec": 0.000146,
+        "viterbi_dp_sec": 4.080035,
+        "x_outlier_filter_sec": 0.00022,
+        "y_outlier_filter_sec": 0.009773
+      },
       "x_bounds": [
         885,
         2511
@@ -128,12 +199,23 @@
       "end_prior": 600.0,
       "fallback_reason": null,
       "path_columns": 2782,
-      "raw_points": 1318,
+      "raw_points": 1320,
       "removed_x_outliers": 23,
       "removed_y_outliers": 106,
       "signal_samples": 1250,
       "start_prior": 587.8316345214844,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.012432,
+        "hint_track_sec": 0.02048,
+        "per_lead_total_sec": 9.800655,
+        "points_from_mask_sec": 0.037436,
+        "roi_build_sec": 2.6e-05,
+        "signal_resample_sec": 0.000202,
+        "viterbi_dp_sec": 9.679137,
+        "x_outlier_filter_sec": 0.000272,
+        "y_outlier_filter_sec": 0.048472
+      },
       "x_bounds": [
         367,
         3149
@@ -153,6 +235,17 @@
       "signal_samples": 1250,
       "start_prior": 1560.25,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.004371,
+        "hint_track_sec": 0.001921,
+        "per_lead_total_sec": 3.264109,
+        "points_from_mask_sec": 0.016028,
+        "roi_build_sec": 2.3e-05,
+        "signal_resample_sec": 0.000152,
+        "viterbi_dp_sec": 3.236756,
+        "x_outlier_filter_sec": 0.000184,
+        "y_outlier_filter_sec": 0.003833
+      },
       "x_bounds": [
         677,
         2555
@@ -172,6 +265,17 @@
       "signal_samples": 1250,
       "start_prior": 1502.626220703125,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.037247,
+        "hint_track_sec": 0.006076,
+        "per_lead_total_sec": 21.493956,
+        "points_from_mask_sec": 0.020715,
+        "roi_build_sec": 2e-05,
+        "signal_resample_sec": 0.000169,
+        "viterbi_dp_sec": 21.410148,
+        "x_outlier_filter_sec": 0.00019,
+        "y_outlier_filter_sec": 0.014347
+      },
       "x_bounds": [
         966,
         2912
@@ -185,12 +289,23 @@
       "end_prior": 472.84375,
       "fallback_reason": null,
       "path_columns": 2108,
-      "raw_points": 416,
-      "removed_x_outliers": 8,
+      "raw_points": 417,
+      "removed_x_outliers": 9,
       "removed_y_outliers": 1,
       "signal_samples": 1250,
       "start_prior": 583.5,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.006846,
+        "hint_track_sec": 0.007381,
+        "per_lead_total_sec": 4.974542,
+        "points_from_mask_sec": 0.021464,
+        "roi_build_sec": 2.3e-05,
+        "signal_resample_sec": 0.000201,
+        "viterbi_dp_sec": 4.921884,
+        "x_outlier_filter_sec": 0.000214,
+        "y_outlier_filter_sec": 0.015333
+      },
       "x_bounds": [
         1117,
         3225
@@ -210,6 +325,17 @@
       "signal_samples": 1250,
       "start_prior": 886.25,
       "status": "traced",
+      "timings_sec": {
+        "emission_build_sec": 0.000157,
+        "hint_track_sec": 0.000253,
+        "per_lead_total_sec": 0.058511,
+        "points_from_mask_sec": 0.015087,
+        "roi_build_sec": 2.4e-05,
+        "signal_resample_sec": 8.9e-05,
+        "viterbi_dp_sec": 0.042304,
+        "x_outlier_filter_sec": 4e-06,
+        "y_outlier_filter_sec": 0.000382
+      },
       "x_bounds": [
         1081,
         1102
@@ -223,5 +349,9 @@
   "mv_per_pixel": 0.003080197132616488,
   "postprocess_mode": "viterbi_trace",
   "sec_per_pixel": 0.0012320788530465951,
-  "status": "ok"
+  "status": "ok",
+  "timings_sec": {
+    "cut_binary_sec": 0.34359,
+    "scale_estimation_sec": 0.00012
+  }
 }
