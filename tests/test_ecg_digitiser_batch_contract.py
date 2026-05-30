@@ -434,6 +434,49 @@ def test_partition_segmentation_jobs_for_resume_reuses_completed_chunks(tmp_path
     assert [job["part_id"] for job in pending_jobs] == [1]
 
 
+def test_summarize_segmentation_failures_includes_command_and_output() -> None:
+    message = batch_module.summarize_segmentation_failures(
+        [
+            {
+                "part_id": 0,
+                "returncode": 1,
+                "device": "cuda:0",
+                "command_text": "nnUNetv2_predict -d Dataset500_Signals",
+                "stderr_tail": "RuntimeError: CUDA out of memory\nSee above",
+                "stdout_tail": "",
+            }
+        ],
+        prefix="All batched segmentation chunks failed.",
+    )
+
+    assert "All batched segmentation chunks failed." in message
+    assert "chunk 1 rc=1 device=cuda:0" in message
+    assert "command=nnUNetv2_predict -d Dataset500_Signals" in message
+    assert "output=RuntimeError: CUDA out of memory See above" in message
+
+
+def test_summarize_segmentation_failures_reports_remaining_chunk_count() -> None:
+    message = batch_module.summarize_segmentation_failures(
+        [
+            {
+                "part_id": index,
+                "returncode": 1,
+                "device": "cuda",
+                "command_text": f"cmd-{index}",
+                "stderr_tail": f"stderr-{index}",
+                "stdout_tail": "",
+            }
+            for index in range(4)
+        ],
+        prefix="Batched segmentation failed.",
+    )
+
+    assert "chunk 1 rc=1 device=cuda" in message
+    assert "chunk 3 rc=1 device=cuda" in message
+    assert "chunk 4 rc=1 device=cuda" not in message
+    assert "(+1 more failed chunk(s))" in message
+
+
 def test_resolve_segmentation_device_slots_maps_cuda_indices() -> None:
     slots = batch_module.resolve_segmentation_device_slots(
         device_text="cuda",

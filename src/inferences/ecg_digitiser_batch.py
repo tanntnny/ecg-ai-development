@@ -693,6 +693,44 @@ def build_reused_segmentation_chunk_profile(job: dict[str, Any]) -> dict[str, An
     }
 
 
+def _clean_failure_tail(value: Any, *, max_chars: int = 240) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    compact = " ".join(text.split())
+    if len(compact) <= max_chars:
+        return compact
+    return f"...{compact[-max_chars:]}"
+
+
+def summarize_segmentation_failures(
+    failed_chunks: list[dict[str, Any]],
+    *,
+    prefix: str,
+    max_chunks: int = 3,
+) -> str:
+    if not failed_chunks:
+        return prefix
+
+    details: list[str] = []
+    for profile in failed_chunks[:max_chunks]:
+        part_id = int(profile["part_id"]) + 1
+        returncode = int(profile["returncode"])
+        device = str(profile.get("device", "unknown"))
+        stderr_tail = _clean_failure_tail(profile.get("stderr_tail"))
+        stdout_tail = _clean_failure_tail(profile.get("stdout_tail"))
+        command_text = str(profile.get("command_text", "")).strip()
+        output_excerpt = stderr_tail or stdout_tail or "No stdout/stderr captured."
+        details.append(
+            f"chunk {part_id} rc={returncode} device={device}; "
+            f"command={command_text or 'unknown'}; output={output_excerpt}"
+        )
+
+    remaining = len(failed_chunks) - len(details)
+    suffix = f" (+{remaining} more failed chunk(s))" if remaining > 0 else ""
+    return f"{prefix} Diagnostics: {' | '.join(details)}{suffix}"
+
+
 def partition_segmentation_jobs_for_resume(
     chunk_jobs: list[dict[str, Any]],
     *,
@@ -2108,11 +2146,21 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         failed_chunks = [profile for profile in chunk_profiles if int(profile["returncode"]) != 0]
         if failed_chunks and not allow_failures:
             failed_ids = ", ".join(str(int(profile["part_id"]) + 1) for profile in failed_chunks)
-            raise RuntimeError(f"Batched segmentation failed for chunk(s): {failed_ids}.")
+            raise RuntimeError(
+                summarize_segmentation_failures(
+                    failed_chunks,
+                    prefix=f"Batched segmentation failed for chunk(s): {failed_ids}.",
+                )
+            )
 
         successful_chunks = [profile for profile in chunk_profiles if profile["returncode"] == 0]
         if not successful_chunks:
-            raise RuntimeError("All batched segmentation chunks failed.")
+            raise RuntimeError(
+                summarize_segmentation_failures(
+                    failed_chunks,
+                    prefix="All batched segmentation chunks failed.",
+                )
+            )
         return chunk_profiles
 
     segmentation_chunk_profiles = tracker.run_stage(
