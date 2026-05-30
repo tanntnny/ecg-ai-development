@@ -11,16 +11,11 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from PIL import Image
@@ -53,15 +48,11 @@ from src.pipeline.config import load_preset, merge_stage_config
 from src.pipeline.ecg_digitiser_support import (
     StageProgressTracker,
     normalize_path,
-    read_json,
     run_command,
     shell_join,
     write_json,
 )
 from src.pipeline.segmentation_trace import build_trace_config, extract_waveforms_from_segmentation_mask
-
-
-_SEGMENTATION_OVERLAY_LOCK = threading.Lock()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -606,6 +597,28 @@ def build_parallel_segmentation_progress_update(
     return detail, message
 
 
+def build_digitization_progress_update(
+    *,
+    completed_images: int,
+    total_images: int,
+    elapsed_sec: float,
+    record_id: str | None = None,
+) -> tuple[dict[str, Any], str]:
+    detail = {
+        "progress": {
+            "processed_images": completed_images,
+            "total_images": total_images,
+            "elapsed_sec": round(elapsed_sec, 1),
+            "latest_record_id": record_id,
+        }
+    }
+    message = (
+        f"Digitized {completed_images}/{total_images} images "
+        f"({elapsed_sec:.0f}s elapsed)"
+    )
+    return detail, message
+
+
 def chunk_case_records(staged_df: pd.DataFrame, images_per_chunk: int) -> list[pd.DataFrame]:
     staged_rows = staged_df[staged_df["status"] == "staged"].copy().reset_index(drop=True)
     if staged_rows.empty:
@@ -617,27 +630,20 @@ def chunk_case_records(staged_df: pd.DataFrame, images_per_chunk: int) -> list[p
 
 
 def save_segmentation_overlay(image_tensor: torch.Tensor, mask_tensor: torch.Tensor, output_path: Path) -> None:
-    image_np = image_tensor.permute(1, 2, 0).numpy()
-    mask_np = mask_tensor.squeeze(0).numpy()
+    image_np = image_tensor.permute(1, 2, 0).cpu().numpy().astype(np.uint8, copy=False)
+    mask_np = mask_tensor.squeeze(0).cpu().numpy().astype(np.uint8, copy=False)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    fig, ax = plt.subplots(figsize=(8, 6))
-    ax.imshow(image_np)
-    ax.imshow(mask_np, cmap="jet", alpha=0.35, interpolation="nearest")
-    ax.axis("off")
-    fig.tight_layout(pad=0)
-    fig.savefig(output_path, dpi=200, bbox_inches="tight", pad_inches=0)
-    plt.close(fig)
-
-
-def _save_segmentation_overlay_threadsafe(
-    image_tensor: torch.Tensor,
-    mask_tensor: torch.Tensor,
-    output_path: Path,
-) -> None:
-    # Matplotlib figure creation is not reliably thread-safe.
-    with _SEGMENTATION_OVERLAY_LOCK:
-        save_segmentation_overlay(image_tensor, mask_tensor, output_path)
+    overlay_np = np.array(image_np, copy=True)
+    masked_pixels = mask_np > 0
+    if np.any(masked_pixels):
+        heatmap_np = np.zeros_like(overlay_np)
+        heatmap_np[..., 0] = mask_np
+        heatmap_np[..., 1] = np.clip(mask_np.astype(np.uint16) * 3 // 4, 0, 255).astype(np.uint8)
+        overlay_np[masked_pixels] = (
+            (overlay_np[masked_pixels].astype(np.uint16) * 13)
+            + (heatmap_np[masked_pixels].astype(np.uint16) * 7)
+        ) // 20
+    Image.fromarray(overlay_np, mode="RGB").save(output_path)
 
 
 def build_signal_values_from_prediction(
@@ -831,13 +837,15 @@ def process_prediction_row(
 
     public_mask_path = raw_mask_dir / f"{record_id}.png"
     overlay_path = overlay_dir / f"{record_id}.png"
-    shutil.copy2(workspace_mask_path, public_mask_path)
-
-    rotated_image = pil_rgb_to_tensor(Image.open(staged_input_path))
-    mask_tensor = grayscale_to_tensor(Image.open(public_mask_path))
+    with Image.open(staged_input_path) as staged_image:
+        rotated_image = pil_rgb_to_tensor(staged_image)
+    with Image.open(workspace_mask_path) as workspace_mask_image:
+        workspace_mask = workspace_mask_image.convert("L")
+        workspace_mask.save(public_mask_path)
+        mask_tensor = grayscale_to_tensor(workspace_mask)
 
     def process_case() -> tuple[np.ndarray, list[str], str | None, str | None]:
-        _save_segmentation_overlay_threadsafe(rotated_image, mask_tensor, overlay_path)
+        save_segmentation_overlay(rotated_image, mask_tensor, overlay_path)
         trace_metadata_path: str | None = None
         if postprocess_mode == "viterbi_trace":
             traced_signal_values, trace_metadata = extract_waveforms_from_segmentation_mask(
@@ -1630,6 +1638,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     postprocess_profiles: list[dict[str, Any]] = []
 
     def digitize_predictions() -> list[dict[str, Any]]:
+        started_at = time.time()
         return digitize_prediction_rows(
             staged_df,
             helper_module=helper_module,
@@ -1648,15 +1657,23 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             torch_profiler_max_images=int(cfg.get("torch_profiler_max_images", 4)),
             allow_failures=allow_failures,
             max_workers=digitize_num_workers,
-            progress_callback=lambda completed, total, _result: tracker.update_stage(
-                "digitize_predictions",
-                detail={
-                    "progress": {
-                        "processed_images": completed,
-                        "total_images": total,
-                    }
-                },
-                message=f"Digitized {completed}/{total} images",
+            progress_callback=lambda completed, total, result: (
+                lambda detail, message: tracker.update_stage(
+                    "digitize_predictions",
+                    detail=detail,
+                    message=(
+                        message
+                        if total <= 20 or completed == total or completed % 25 == 0
+                        else None
+                    ),
+                )
+            )(
+                *build_digitization_progress_update(
+                    completed_images=completed,
+                    total_images=total,
+                    elapsed_sec=time.time() - started_at,
+                    record_id=str(result.get("record_id")) if result.get("record_id") is not None else None,
+                )
             ),
         )
 

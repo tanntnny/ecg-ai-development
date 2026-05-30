@@ -1,10 +1,10 @@
 id: ecg-digitiser-infer-batch-smoke
-description: Smoke-test traced ECG-Digitiser batch inference on a single-image CPU subset.
+description: Bounded traced ECG-Digitiser batch inference sample for estimating full-run runtime.
 engine: external_ecg_digitiser
 data:
   name: ecg_digitiser
   params:
-    predict_image_dir: data/extracted-ecg-v2/raw/images-smoke
+    predict_image_dir: data/extracted-ecg-v2/raw/images
 model:
   name: ecg_digitiser
 download:
@@ -13,11 +13,11 @@ prepare:
   enabled: true
   name: prepare_ecg_digitiser_infer_inputs
   params:
-    input_image_dir: data/extracted-ecg-v2/raw/images-smoke
-    run_input_dir: data/extracted-ecg-v2/preprocessed/images-smoke
+    input_image_dir: data/extracted-ecg-v2/raw/images
+    run_input_dir: outputs/ecg-digitiser-infer-batch-smoke/input
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
-    prepare_num_workers: 1
-    allow_failures: false
+    prepare_num_workers: 8
+    allow_failures: true
 train:
   enabled: false
   trainer:
@@ -35,19 +35,15 @@ inference:
   enabled: true
   name: ecg_digitiser_batch
   params:
-    input_image_dir: data/extracted-ecg-v2/preprocessed/images-smoke
-    run_input_dir: data/extracted-ecg-v2/preprocessed/images-smoke
+    input_image_dir: outputs/ecg-digitiser-infer-batch-smoke/input
+    run_input_dir: outputs/ecg-digitiser-infer-batch-smoke/input
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
     model_dir: outputs/ecg-digitiser-train-tiny/model
-    max_iters: 1
-    images_per_chunk: 1
+    max_iters: 64
     prepared_inputs: true
-    digitize_num_workers: 1
-    allow_failures: false
-    profiling_enabled: false
-    device: cpu
-    npp: 1
-    nps: 1
+    digitize_num_workers: 32
+    allow_failures: true
+    profiling_enabled: true
     postprocess_mode: viterbi_trace
     trace:
       x_outlier_k: 6.0
@@ -78,7 +74,7 @@ slurm:
   account: null
   partition: gpu
   qos: null
-  time: 00:30:00
+  time: 01:30:00
   nodes: 1
   ntasks_per_node: 1
   gpus_per_node: 1

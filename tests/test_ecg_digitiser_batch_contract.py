@@ -231,6 +231,25 @@ def test_build_parallel_segmentation_progress_update_reports_active_chunks() -> 
     assert message == "Segmentation running: 38/100 masks written, 2 active chunk(s), 1 queued (45s elapsed)"
 
 
+def test_build_digitization_progress_update_reports_elapsed_time() -> None:
+    detail, message = batch_module.build_digitization_progress_update(
+        completed_images=38,
+        total_images=100,
+        elapsed_sec=93.6,
+        record_id="case-038",
+    )
+
+    assert detail == {
+        "progress": {
+            "processed_images": 38,
+            "total_images": 100,
+            "elapsed_sec": 93.6,
+            "latest_record_id": "case-038",
+        }
+    }
+    assert message == "Digitized 38/100 images (94s elapsed)"
+
+
 def test_resolve_segmentation_device_slots_maps_cuda_indices() -> None:
     slots = batch_module.resolve_segmentation_device_slots(
         device_text="cuda",
