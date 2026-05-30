@@ -329,20 +329,24 @@ class EcgDigitiserLitModule(LightningModule):
         return records
 
     def configure_optimizers(self) -> dict[str, Any]:
-        backbone_params = list(self.net.segmentation_net.parameters())
-        backbone_ids = {id(param) for param in backbone_params}
-        head_params = [param for param in self.net.parameters() if id(param) not in backbone_ids]
-        optimizer = self.hparams.optimizer(
-            params=[
-                {
-                    "params": backbone_params,
-                    "lr": float(self.hparams.optimizer.keywords["lr"]) * float(self.hparams.backbone_lr_scale),
-                },
-                {
-                    "params": head_params,
-                },
-            ]
-        )
+        segmentation_backbone = getattr(self.net, "segmentation_net", None)
+        if segmentation_backbone is None:
+            optimizer = self.hparams.optimizer(params=self.net.parameters())
+        else:
+            backbone_params = list(segmentation_backbone.parameters())
+            backbone_ids = {id(param) for param in backbone_params}
+            head_params = [param for param in self.net.parameters() if id(param) not in backbone_ids]
+            optimizer = self.hparams.optimizer(
+                params=[
+                    {
+                        "params": backbone_params,
+                        "lr": float(self.hparams.optimizer.keywords["lr"]) * float(self.hparams.backbone_lr_scale),
+                    },
+                    {
+                        "params": head_params,
+                    },
+                ]
+            )
         if self.hparams.scheduler is None:
             return {"optimizer": optimizer}
         scheduler = self.hparams.scheduler(optimizer=optimizer)
