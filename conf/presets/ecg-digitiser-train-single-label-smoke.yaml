@@ -1,6 +1,8 @@
 id: ecg-digitiser-train-single-label-smoke
 description: Smoke-test native Lightning ECG digitiser segmentation training with a single foreground signal label.
 engine: lightning
+runtime:
+  deterministic: false
 data:
   name: ecg_digitiser
   batch_size: 128

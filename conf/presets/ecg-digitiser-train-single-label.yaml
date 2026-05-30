@@ -1,6 +1,8 @@
 id: ecg-digitiser-train-single-label
 description: Train a native Lightning ECG digitiser segmentation model with a single foreground signal label.
 engine: lightning
+runtime:
+  deterministic: false
 data:
   name: ecg_digitiser
   batch_size: 128

@@ -109,6 +109,12 @@ def _prepare_runtime_environment(cfg: PresetConfig) -> None:
     matplotlib_cache = Path(cfg.runtime.output_dir) / "logs" / "matplotlib"
     matplotlib_cache.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("MPLCONFIGDIR", str(matplotlib_cache))
+    try:
+        import torch
+
+        torch.set_float32_matmul_precision("high")
+    except Exception:
+        pass
 
 
 def _build_model(cfg: PresetConfig):
