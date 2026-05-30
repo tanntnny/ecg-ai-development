@@ -39,9 +39,11 @@ inference:
     run_input_dir: outputs/ecg-digitiser-infer-batch-smoke/input
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
     model_dir: outputs/ecg-digitiser-train-tiny/model
-    max_iters: 64
+    max_iters: 8
     prepared_inputs: true
-    digitize_num_workers: 32
+    digitize_num_workers: 2
+    digitization_timing_enabled: true
+    digitization_progress_interval_sec: 10
     allow_failures: true
     profiling_enabled: true
     postprocess_mode: viterbi_trace

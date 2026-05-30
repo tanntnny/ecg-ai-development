@@ -19,7 +19,14 @@ mkdir -p "$REPO_ROOT/logs"
 export PYTHONPATH="$REPO_ROOT/src:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1
 export PYTHONFAULTHANDLER=1
-export OMP_NUM_THREADS="${OMP_NUM_THREADS:-${SLURM_CPUS_PER_TASK:-4}}"
+
+if [[ "$ML_STAGE" == "inference" ]]; then
+  default_math_threads=1
+else
+  default_math_threads="${SLURM_CPUS_PER_TASK:-4}"
+fi
+
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-$default_math_threads}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-$OMP_NUM_THREADS}"
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-$OMP_NUM_THREADS}"
 export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-$OMP_NUM_THREADS}"
