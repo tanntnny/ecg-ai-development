@@ -51,6 +51,19 @@ else
   PYTHON_BIN="python"
 fi
 
+if [[ "$PYTHON_BIN" == "$REPO_ROOT/.venv/bin/python" ]]; then
+  venv_site_packages="$(dirname "$PYTHON_BIN")/../lib/python3.10/site-packages"
+  nvidia_root="$venv_site_packages/nvidia"
+  if [[ -d "$nvidia_root" ]]; then
+    venv_cuda_libs="$(
+      find "$nvidia_root" -type d -path '*/lib' -print 2>/dev/null | sort | paste -sd: -
+    )"
+    if [[ -n "$venv_cuda_libs" ]]; then
+      export LD_LIBRARY_PATH="$venv_cuda_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+  fi
+fi
+
 run_cmd=("$PYTHON_BIN" src/main.py "$ML_STAGE" --preset "$ML_PRESET")
 
 if [[ "$ML_USE_SRUN" == "1" ]] && [[ -n "${SLURM_JOB_ID:-}" ]] && command -v srun >/dev/null 2>&1; then
