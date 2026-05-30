@@ -250,7 +250,9 @@ class EcgDigitiserSegmentationDataset(Dataset):
             return self._build_labeled_records("imagesTs", "labelsTs")
 
         if self.split == "val" and (self.dataset_root / "imagesTv").is_dir():
-            return self._build_labeled_records("imagesTv", "labelsTv")
+            explicit_val_records = self._build_labeled_records("imagesTv", "labelsTv")
+            if explicit_val_records:
+                return explicit_val_records
 
         if self.split in {"train", "val"}:
             assignments = _load_split_assignments(self.splits_file)
