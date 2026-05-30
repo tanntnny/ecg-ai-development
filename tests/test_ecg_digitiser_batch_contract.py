@@ -237,6 +237,7 @@ def test_build_digitization_progress_update_reports_elapsed_time() -> None:
         total_images=100,
         elapsed_sec=93.6,
         record_id="case-038",
+        latest_status="completed",
     )
 
     assert detail == {
@@ -245,9 +246,35 @@ def test_build_digitization_progress_update_reports_elapsed_time() -> None:
             "total_images": 100,
             "elapsed_sec": 93.6,
             "latest_record_id": "case-038",
+            "latest_status": "completed",
         }
     }
-    assert message == "Digitized 38/100 images (94s elapsed)"
+    assert message == "Processed 38/100 digitization rows (94s elapsed)"
+
+
+def test_build_parallel_digitization_progress_update_reports_active_work() -> None:
+    detail, message = batch_module.build_parallel_digitization_progress_update(
+        completed_images=12,
+        total_images=100,
+        active_images=3,
+        queued_images=85,
+        reused_images=2,
+        elapsed_sec=44.4,
+        running_record_ids=["case-a", "case-b", "case-c"],
+    )
+
+    assert detail == {
+        "progress": {
+            "processed_images": 12,
+            "total_images": 100,
+            "active_images": 3,
+            "queued_images": 85,
+            "reused_images": 2,
+            "running_record_ids": ["case-a", "case-b", "case-c"],
+            "elapsed_sec": 44.4,
+        }
+    }
+    assert message == "Digitization running: 12/100 rows processed, 3 active, 85 queued, 2 reused (44s elapsed)"
 
 
 def test_partition_segmentation_jobs_for_resume_reuses_completed_chunks(tmp_path: Path) -> None:
@@ -374,6 +401,60 @@ def test_digitize_prediction_rows_reports_count_progress_and_preserves_row_order
     assert [update[:2] for update in progress_updates] == [(1, 3), (2, 3), (3, 3)]
 
 
+def test_digitize_prediction_rows_reports_parallel_heartbeat_progress(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    staged_df = pd.DataFrame(
+        [
+            {"record_id": "case-a", "staged_input_path": str(tmp_path / "case-a.png")},
+            {"record_id": "case-b", "staged_input_path": str(tmp_path / "case-b.png")},
+        ]
+    )
+    status_updates: list[tuple[dict[str, object], str | None]] = []
+
+    def fake_process_prediction_row(row: dict[str, str], **_: object) -> dict[str, object]:
+        import time
+
+        time.sleep(0.03)
+        record_id = str(row["record_id"])
+        return {
+            "record_id": record_id,
+            "digitized_dat_path": f"/tmp/{record_id}.dat",
+            "digitized_hea_path": f"/tmp/{record_id}.hea",
+            "signal_shape": [100, 12],
+        }
+
+    monkeypatch.setattr(batch_module, "process_prediction_row", fake_process_prediction_row)
+
+    batch_module.digitize_prediction_rows(
+        staged_df,
+        helper_module=SimpleNamespace(),
+        segmentation_workspace_dir=tmp_path / "segmentation-workspace",
+        raw_mask_dir=tmp_path / "segmentation-raw",
+        overlay_dir=tmp_path / "segmentation-overlay",
+        digitized_dir=tmp_path / "digitized",
+        hybrid_metadata_dir=None,
+        trace_metadata_dir=None,
+        hybrid_bundle=None,
+        postprocess_mode="viterbi_trace",
+        trace_cfg={},
+        profiling_mode="stage+gpu",
+        profiler_trace_dir=tmp_path / "profiler-traces",
+        profiling_enabled=False,
+        torch_profiler_max_images=4,
+        allow_failures=False,
+        resume_existing=False,
+        max_workers=2,
+        progress_interval_sec=0.01,
+        status_callback=lambda detail, message: status_updates.append((detail, message)),
+    )
+
+    assert status_updates
+    assert any(update[0]["progress"]["active_images"] >= 1 for update in status_updates)
+    assert any(update[1] and "Digitization running:" in update[1] for update in status_updates)
+
+
 def test_digitize_prediction_rows_reuses_existing_outputs_when_resume_enabled(
     tmp_path: Path,
     monkeypatch,
@@ -439,3 +520,58 @@ def test_digitize_prediction_rows_reuses_existing_outputs_when_resume_enabled(
     assert [profile["record_id"] for profile in profiles] == ["case-a", "case-b"]
     assert profiles[0]["reused_existing"] is True
     assert profiles[1]["status"] == "completed"
+
+
+def test_collect_output_inventory_reports_progress_by_group(tmp_path: Path) -> None:
+    raw_mask_dir = tmp_path / "segmentation-raw"
+    digitized_dir = tmp_path / "digitized"
+    raw_mask_dir.mkdir()
+    digitized_dir.mkdir()
+    (raw_mask_dir / "case-a.png").write_bytes(b"mask")
+    (digitized_dir / "case-a.dat").write_bytes(b"dat")
+    (digitized_dir / "case-a.hea").write_text("hea", encoding="utf-8")
+
+    updates: list[dict[str, object]] = []
+
+    inventory_df = batch_module.collect_output_inventory(
+        {
+            "segmentation_raw": raw_mask_dir,
+            "digitized": digitized_dir,
+        },
+        progress_callback=lambda progress: updates.append(progress),
+    )
+
+    assert len(inventory_df) == 3
+    assert updates[0]["phase"] == "start_group"
+    assert any(update["phase"] == "scan_group" for update in updates)
+    assert updates[-1]["phase"] == "finish_group"
+    assert updates[-1]["completed_groups"] == 2
+
+
+def test_save_run_artifacts_reports_write_progress(tmp_path: Path) -> None:
+    updates: list[dict[str, object]] = []
+
+    batch_module.save_run_artifacts(
+        work_dir=tmp_path / "work",
+        selected_inputs_df=pd.DataFrame([{"image_name": "case-a.png"}]),
+        staging_manifest_df=pd.DataFrame([{"record_id": "case-a"}]),
+        preflight_df=pd.DataFrame([{"check": "ok"}]),
+        output_inventory_df=pd.DataFrame([{"artifact_group": "digitized"}]),
+        summary={"status": "ok"},
+        profiling_payload={"totals": {"selected_images": 1}},
+        progress_callback=lambda progress: updates.append(progress),
+    )
+
+    assert len(updates) == 12
+    assert updates[0] == {
+        "phase": "start_artifact",
+        "artifact_name": "selected_inputs.csv",
+        "completed_artifacts": 0,
+        "total_artifacts": 6,
+    }
+    assert updates[-1] == {
+        "phase": "finish_artifact",
+        "artifact_name": "run_summary.json",
+        "completed_artifacts": 6,
+        "total_artifacts": 6,
+    }

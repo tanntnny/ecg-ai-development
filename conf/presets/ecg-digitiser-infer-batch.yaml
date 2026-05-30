@@ -44,7 +44,7 @@ inference:
     model_dir: outputs/ecg-digitiser-train-tiny/model
     images_per_chunk: 128
     prepared_inputs: true
-    digitize_num_workers: 32
+    digitize_num_workers: 30
     allow_failures: true
     resume_existing: true
     overwrite_run_output: false
@@ -83,8 +83,7 @@ slurm:
   nodes: 1
   ntasks_per_node: 1
   gpus_per_node: 1
-  cpus_per_task: 8
-  mem: 32G
+  cpus_per_task: 32
   constraint: null
   output: logs/%x-%j.out
   error: logs/%x-%j.err

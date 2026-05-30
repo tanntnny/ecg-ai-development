@@ -603,6 +603,7 @@ def build_digitization_progress_update(
     total_images: int,
     elapsed_sec: float,
     record_id: str | None = None,
+    latest_status: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     detail = {
         "progress": {
@@ -610,12 +611,44 @@ def build_digitization_progress_update(
             "total_images": total_images,
             "elapsed_sec": round(elapsed_sec, 1),
             "latest_record_id": record_id,
+            "latest_status": latest_status,
         }
     }
     message = (
-        f"Digitized {completed_images}/{total_images} images "
+        f"Processed {completed_images}/{total_images} digitization rows "
         f"({elapsed_sec:.0f}s elapsed)"
     )
+    return detail, message
+
+
+def build_parallel_digitization_progress_update(
+    *,
+    completed_images: int,
+    total_images: int,
+    active_images: int,
+    queued_images: int,
+    reused_images: int,
+    elapsed_sec: float,
+    running_record_ids: list[str],
+) -> tuple[dict[str, Any], str]:
+    detail = {
+        "progress": {
+            "processed_images": completed_images,
+            "total_images": total_images,
+            "active_images": active_images,
+            "queued_images": queued_images,
+            "reused_images": reused_images,
+            "running_record_ids": list(running_record_ids),
+            "elapsed_sec": round(elapsed_sec, 1),
+        }
+    }
+    message = (
+        f"Digitization running: {completed_images}/{total_images} rows processed, "
+        f"{active_images} active, {queued_images} queued"
+    )
+    if reused_images > 0:
+        message += f", {reused_images} reused"
+    message += f" ({elapsed_sec:.0f}s elapsed)"
     return detail, message
 
 
@@ -1092,12 +1125,48 @@ def process_prediction_row(
     }
 
 
-def collect_output_inventory(output_roots: dict[str, Path]) -> pd.DataFrame:
+def collect_output_inventory(
+    output_roots: dict[str, Path],
+    *,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
-    for group, root in output_roots.items():
-        if not root.exists():
-            continue
-        for path in sorted([candidate for candidate in root.rglob("*") if candidate.is_file()], key=lambda p: natural_sort_key(str(p.relative_to(root)))):
+    existing_roots = [(group, root) for group, root in output_roots.items() if root.exists()]
+    total_groups = len(existing_roots)
+    discovered_files_total = 0
+
+    for group_index, (group, root) in enumerate(existing_roots, start=1):
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "phase": "start_group",
+                    "group": group,
+                    "root": str(root),
+                    "completed_groups": group_index - 1,
+                    "total_groups": total_groups,
+                    "discovered_files": discovered_files_total,
+                }
+            )
+
+        group_files: list[Path] = []
+        for candidate in root.rglob("*"):
+            if not candidate.is_file():
+                continue
+            group_files.append(candidate)
+            if progress_callback is not None and (len(group_files) == 1 or len(group_files) % 250 == 0):
+                progress_callback(
+                    {
+                        "phase": "scan_group",
+                        "group": group,
+                        "root": str(root),
+                        "completed_groups": group_index - 1,
+                        "total_groups": total_groups,
+                        "group_files": len(group_files),
+                        "discovered_files": discovered_files_total + len(group_files),
+                    }
+                )
+
+        for path in sorted(group_files, key=lambda p: natural_sort_key(str(p.relative_to(root)))):
             rows.append(
                 {
                     "artifact_group": group,
@@ -1105,6 +1174,19 @@ def collect_output_inventory(output_roots: dict[str, Path]) -> pd.DataFrame:
                     "suffix": path.suffix.lower(),
                     "size_bytes": int(path.stat().st_size),
                     "absolute_path": str(path.resolve()),
+                }
+            )
+        discovered_files_total += len(group_files)
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "phase": "finish_group",
+                    "group": group,
+                    "root": str(root),
+                    "completed_groups": group_index,
+                    "total_groups": total_groups,
+                    "group_files": len(group_files),
+                    "discovered_files": discovered_files_total,
                 }
             )
     return pd.DataFrame(rows)
@@ -1128,14 +1210,38 @@ def save_run_artifacts(
     output_inventory_df: pd.DataFrame,
     summary: dict[str, Any],
     profiling_payload: dict[str, Any],
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> None:
     work_dir.mkdir(parents=True, exist_ok=True)
-    selected_inputs_df.to_csv(work_dir / "selected_inputs.csv", index=False)
-    staging_manifest_df.to_csv(work_dir / "staging_manifest.csv", index=False)
-    preflight_df.to_csv(work_dir / "preflight.csv", index=False)
-    output_inventory_df.to_csv(work_dir / "output_inventory.csv", index=False)
-    write_json(work_dir / "profiling.json", profiling_payload)
-    write_json(work_dir / "run_summary.json", summary)
+    artifact_writers: list[tuple[str, Callable[[], None]]] = [
+        ("selected_inputs.csv", lambda: selected_inputs_df.to_csv(work_dir / "selected_inputs.csv", index=False)),
+        ("staging_manifest.csv", lambda: staging_manifest_df.to_csv(work_dir / "staging_manifest.csv", index=False)),
+        ("preflight.csv", lambda: preflight_df.to_csv(work_dir / "preflight.csv", index=False)),
+        ("output_inventory.csv", lambda: output_inventory_df.to_csv(work_dir / "output_inventory.csv", index=False)),
+        ("profiling.json", lambda: write_json(work_dir / "profiling.json", profiling_payload)),
+        ("run_summary.json", lambda: write_json(work_dir / "run_summary.json", summary)),
+    ]
+    total_artifacts = len(artifact_writers)
+    for index, (artifact_name, writer) in enumerate(artifact_writers, start=1):
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "phase": "start_artifact",
+                    "artifact_name": artifact_name,
+                    "completed_artifacts": index - 1,
+                    "total_artifacts": total_artifacts,
+                }
+            )
+        writer()
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "phase": "finish_artifact",
+                    "artifact_name": artifact_name,
+                    "completed_artifacts": index,
+                    "total_artifacts": total_artifacts,
+                }
+            )
 
 
 def resolve_segmentation_device_slots(
@@ -1251,6 +1357,8 @@ def digitize_prediction_rows(
     resume_existing: bool,
     max_workers: int = 1,
     progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
+    status_callback: Callable[[dict[str, Any], str | None], None] | None = None,
+    progress_interval_sec: float | None = 30.0,
 ) -> list[dict[str, Any]]:
     total_rows = len(staged_df)
     if total_rows == 0:
@@ -1258,8 +1366,10 @@ def digitize_prediction_rows(
 
     worker_count = max(1, min(int(max_workers), total_rows))
     completed_count = 0
+    reused_count = 0
     rows_by_index: dict[int, dict[str, Any]] = {}
-    pending_rows: list[tuple[int, dict[str, Any]]] = []
+    pending_rows: deque[tuple[int, dict[str, Any]]] = deque()
+    started_at = time.time()
 
     for index, row in enumerate(staged_df.to_dict("records"), start=1):
         if resume_existing and digitization_outputs_exist(
@@ -1284,6 +1394,7 @@ def digitize_prediction_rows(
             )
             rows_by_index[index] = result
             completed_count += 1
+            reused_count += 1
             if progress_callback is not None:
                 progress_callback(completed_count, total_rows, result)
             continue
@@ -1329,18 +1440,45 @@ def digitize_prediction_rows(
 
     if pending_rows:
         pending_worker_count = max(1, min(worker_count, len(pending_rows)))
+        active_futures: dict[Any, tuple[int, dict[str, Any]]] = {}
+        poll_timeout = progress_interval_sec or 1.0
+
         with ThreadPoolExecutor(max_workers=pending_worker_count) as executor:
-            futures = {
-                executor.submit(digitize_single_prediction, index, row): index
-                for index, row in pending_rows
-            }
-            for future in as_completed(futures):
-                result = future.result()
-                row_index = int(result.pop("row_index"))
-                rows_by_index[row_index] = result
-                completed_count += 1
-                if progress_callback is not None:
-                    progress_callback(completed_count, total_rows, result)
+            while pending_rows or active_futures:
+                while pending_rows and len(active_futures) < pending_worker_count:
+                    index, row = pending_rows.popleft()
+                    future = executor.submit(digitize_single_prediction, index, row)
+                    active_futures[future] = (index, row)
+
+                done, _ = wait(
+                    active_futures.keys(),
+                    timeout=poll_timeout,
+                    return_when=FIRST_COMPLETED,
+                )
+
+                if status_callback is not None:
+                    detail, message = build_parallel_digitization_progress_update(
+                        completed_images=completed_count,
+                        total_images=total_rows,
+                        active_images=len(active_futures),
+                        queued_images=len(pending_rows),
+                        reused_images=reused_count,
+                        elapsed_sec=time.time() - started_at,
+                        running_record_ids=[
+                            str(row["record_id"])
+                            for _, row in list(active_futures.values())[: min(len(active_futures), 5)]
+                        ],
+                    )
+                    status_callback(detail, message if not done else None)
+
+                for future in done:
+                    result = future.result()
+                    row_index = int(result.pop("row_index"))
+                    rows_by_index[row_index] = result
+                    completed_count += 1
+                    if progress_callback is not None:
+                        progress_callback(completed_count, total_rows, result)
+                    active_futures.pop(future, None)
 
     profiles = [rows_by_index[index] for index in range(1, total_rows + 1)]
     successful = [profile for profile in profiles if profile["status"] == "completed"]
@@ -1385,6 +1523,12 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     segmentation_progress_interval_sec = (
         max(segmentation_progress_interval_sec_raw, 1.0)
         if segmentation_progress_interval_sec_raw > 0
+        else None
+    )
+    digitization_progress_interval_sec_raw = float(cfg.get("digitization_progress_interval_sec", 30.0))
+    digitization_progress_interval_sec = (
+        max(digitization_progress_interval_sec_raw, 1.0)
+        if digitization_progress_interval_sec_raw > 0
         else None
     )
     hybrid_refiner_checkpoint = normalize_path(cfg.get("hybrid_refiner_checkpoint"), project_root)
@@ -1436,8 +1580,10 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Images Per Chunk", images_per_chunk),
             ("Segmentation Devices", ", ".join(str(slot["label"]) for slot in segmentation_device_slots)),
             ("Segmentation Concurrency", segmentation_max_concurrency),
+            ("Segmentation Progress Interval (s)", segmentation_progress_interval_sec or "disabled"),
             ("Stage Workers", stage_num_workers),
             ("Digitize Workers", digitize_num_workers),
+            ("Digitize Progress Interval (s)", digitization_progress_interval_sec or "disabled"),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
             ("Postprocess Mode", postprocess_mode),
             ("Hybrid Refiner", hybrid_refiner_checkpoint or "disabled"),
@@ -1466,6 +1612,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "segmentation_max_concurrency": segmentation_max_concurrency,
             "stage_num_workers": stage_num_workers,
             "digitize_num_workers": digitize_num_workers,
+            "segmentation_progress_interval_sec": segmentation_progress_interval_sec,
+            "digitization_progress_interval_sec": digitization_progress_interval_sec,
             "profiling_enabled": profiling_enabled,
             "profiling_mode": profiling_mode,
             "postprocess_mode": postprocess_mode,
@@ -1850,6 +1998,18 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
 
     def digitize_predictions() -> list[dict[str, Any]]:
         started_at = time.time()
+
+        def should_emit_digitization_completion(completed: int, total: int, result: dict[str, Any]) -> bool:
+            if str(result.get("status")) == "failed":
+                return True
+            if total <= 20 or completed == total:
+                return True
+            if total <= 200:
+                return completed % 10 == 0
+            if total <= 1000:
+                return completed % 25 == 0
+            return completed % 100 == 0
+
         return digitize_prediction_rows(
             staged_df,
             helper_module=helper_module,
@@ -1869,15 +2029,12 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             allow_failures=allow_failures,
             resume_existing=resume_existing,
             max_workers=digitize_num_workers,
+            progress_interval_sec=digitization_progress_interval_sec,
             progress_callback=lambda completed, total, result: (
                 lambda detail, message: tracker.update_stage(
                     "digitize_predictions",
                     detail=detail,
-                    message=(
-                        message
-                        if total <= 20 or completed == total or completed % 25 == 0
-                        else None
-                    ),
+                    message=message if should_emit_digitization_completion(completed, total, result) else None,
                 )
             )(
                 *build_digitization_progress_update(
@@ -1885,7 +2042,13 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                     total_images=total,
                     elapsed_sec=time.time() - started_at,
                     record_id=str(result.get("record_id")) if result.get("record_id") is not None else None,
+                    latest_status=str(result.get("status")) if result.get("status") is not None else None,
                 )
+            ),
+            status_callback=lambda detail, message: tracker.update_stage(
+                "digitize_predictions",
+                detail=detail,
+                message=message,
             ),
         )
 
@@ -1907,7 +2070,30 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                 "segmentation_overlay": overlay_dir,
                 "digitized": digitized_dir,
                 **({"hybrid_metadata": hybrid_metadata_dir} if hybrid_bundle is not None else {}),
-            }
+            },
+            progress_callback=lambda progress: tracker.update_stage(
+                "collect_output_inventory",
+                detail={"progress": progress},
+                message=(
+                    f"Collecting output inventory for {progress['group']} "
+                    f"({progress['completed_groups'] + 1}/{progress['total_groups']})"
+                    if progress["phase"] == "start_group"
+                    else (
+                        f"Scanning {progress['group']}: {progress['group_files']} files found so far"
+                        if progress["phase"] == "scan_group"
+                        and (
+                            int(progress.get("group_files", 0)) == 1
+                            or int(progress.get("group_files", 0)) % 250 == 0
+                        )
+                        else (
+                            f"Collected {progress['discovered_files']} output files across "
+                            f"{progress['completed_groups']}/{progress['total_groups']} groups"
+                            if progress["phase"] == "finish_group"
+                            else None
+                        )
+                    )
+                ),
+            ),
         ),
         detail={"work_dir": work_dir},
     )
@@ -1976,6 +2162,20 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             output_inventory_df=output_inventory_df,
             summary=summary,
             profiling_payload=profiling_payload,
+            progress_callback=lambda progress: tracker.update_stage(
+                "write_summary",
+                detail={"progress": progress},
+                message=(
+                    f"Writing {progress['artifact_name']} "
+                    f"({progress['completed_artifacts'] + 1}/{progress['total_artifacts']})"
+                    if progress["phase"] == "start_artifact"
+                    else (
+                        f"Wrote {progress['completed_artifacts']}/{progress['total_artifacts']} summary artifacts"
+                        if progress["phase"] == "finish_artifact"
+                        else None
+                    )
+                ),
+            ),
         ),
         detail={"work_dir": work_dir},
     )
