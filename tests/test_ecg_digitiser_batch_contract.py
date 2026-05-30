@@ -59,9 +59,12 @@ def test_stage_selected_inputs_writes_prepared_images_with_progress(tmp_path: Pa
     ]
 
 
-def test_stage_selected_inputs_reuses_prepared_images_without_rewriting(tmp_path: Path) -> None:
+def test_stage_selected_inputs_copies_prepared_subset_into_run_input_dir(tmp_path: Path) -> None:
     prepared_dir = tmp_path / "prepared-images"
+    staged_dir = tmp_path / "run-input"
     prepared_dir.mkdir()
+    staged_dir.mkdir()
+    (staged_dir / "stale-file.png").write_bytes(b"stale")
 
     prepared_paths: list[Path] = []
     for name in ("00000_alpha_0000.png", "00001_beta_0000.png"):
@@ -82,7 +85,7 @@ def test_stage_selected_inputs_reuses_prepared_images_without_rewriting(tmp_path
 
     manifest_df = stage_selected_inputs(
         inventory_df,
-        run_input_dir=prepared_dir,
+        run_input_dir=staged_dir,
         allow_failures=False,
         helper_module=SimpleNamespace(get_rotation_angle=lambda _: 0.0),
         prepared_inputs=True,
@@ -91,7 +94,8 @@ def test_stage_selected_inputs_reuses_prepared_images_without_rewriting(tmp_path
     assert manifest_df["status"].tolist() == ["staged", "staged"]
     assert manifest_df["record_id"].tolist() == ["00000_alpha", "00001_beta"]
     assert manifest_df["staged_image_name"].tolist() == [path.name for path in prepared_paths]
-    assert manifest_df["staged_input_path"].tolist() == [str(path.resolve()) for path in prepared_paths]
+    assert all(Path(path).parent == staged_dir for path in manifest_df["staged_input_path"])
+    assert sorted(path.name for path in staged_dir.glob("*.png")) == [path.name for path in prepared_paths]
 
 
 def test_prepare_ecg_digitiser_infer_inputs_workflow_writes_prepare_outputs(tmp_path: Path, monkeypatch) -> None:

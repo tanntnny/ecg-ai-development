@@ -375,14 +375,19 @@ def stage_selected_inputs(
         raise RuntimeError("No input images were provided for staging.")
 
     if prepared_inputs:
+        if run_input_dir.exists():
+            shutil.rmtree(run_input_dir)
+        run_input_dir.mkdir(parents=True, exist_ok=True)
         rows: list[dict[str, Any]] = []
         for index, row in enumerate(inventory_df.to_dict("records"), start=1):
             source_path = Path(str(row["source_path"])).resolve()
+            staged_path = (run_input_dir / source_path.name).resolve()
+            shutil.copy2(source_path, staged_path)
             record = {
                 **row,
                 "record_id": case_id_from_prepared_name(str(row["image_name"])),
-                "staged_image_name": source_path.name,
-                "staged_input_path": str(source_path),
+                "staged_image_name": staged_path.name,
+                "staged_input_path": str(staged_path),
                 "rotation_angle_deg": None,
                 "status": "staged",
                 "error": None,

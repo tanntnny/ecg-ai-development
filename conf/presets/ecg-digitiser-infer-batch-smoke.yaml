@@ -36,7 +36,7 @@ inference:
   name: ecg_digitiser_batch
   params:
     input_image_dir: outputs/ecg-digitiser-infer-batch-smoke/input
-    run_input_dir: outputs/ecg-digitiser-infer-batch-smoke/input
+    run_input_dir: outputs/ecg-digitiser-infer-batch-smoke/run_input
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
     model_dir: outputs/ecg-digitiser-train-tiny/model
     max_iters: 8

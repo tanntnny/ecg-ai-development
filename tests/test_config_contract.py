@@ -69,7 +69,7 @@ def test_ecg_digitiser_infer_batch_preset_targets_traced_external_inference() ->
     assert cfg.inference.enabled is True
     assert cfg.inference.name == "ecg_digitiser_batch"
     assert cfg.inference.params["input_image_dir"] == "data/extracted-ecg-v2/preprocessed/images"
-    assert cfg.inference.params["run_input_dir"] == "data/extracted-ecg-v2/preprocessed/images"
+    assert cfg.inference.params["run_input_dir"] == "outputs/ecg-digitiser-infer-batch/run_input"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch"
     assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
     assert cfg.inference.params["images_per_chunk"] == 128
@@ -94,7 +94,7 @@ def test_ecg_digitiser_infer_batch_smoke_preset_targets_traced_external_inferenc
     assert cfg.inference.enabled is True
     assert cfg.inference.name == "ecg_digitiser_batch"
     assert cfg.inference.params["input_image_dir"] == "outputs/ecg-digitiser-infer-batch-smoke/input"
-    assert cfg.inference.params["run_input_dir"] == "outputs/ecg-digitiser-infer-batch-smoke/input"
+    assert cfg.inference.params["run_input_dir"] == "outputs/ecg-digitiser-infer-batch-smoke/run_input"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch-smoke"
     assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
     assert cfg.inference.params["max_iters"] == 8

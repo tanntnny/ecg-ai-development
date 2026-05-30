@@ -39,7 +39,7 @@ inference:
   name: ecg_digitiser_batch
   params:
     input_image_dir: data/extracted-ecg-v2/preprocessed/images
-    run_input_dir: data/extracted-ecg-v2/preprocessed/images
+    run_input_dir: outputs/ecg-digitiser-infer-batch/run_input
     work_dir: outputs/ecg-digitiser-infer-batch
     model_dir: outputs/ecg-digitiser-train-tiny/model
     images_per_chunk: 128
