@@ -308,11 +308,13 @@ def run_command(
     env: dict[str, str] | None = None,
     check: bool = True,
     stream_output: bool = False,
+    log_output: bool = True,
     heartbeat_interval_sec: float | None = None,
     heartbeat: Any | None = None,
 ) -> subprocess.CompletedProcess[str]:
     cmd_text = shell_join(parts)
-    print(f"$ {cmd_text}")
+    if log_output:
+        print(f"$ {cmd_text}")
     if stream_output:
         process = subprocess.Popen(
             [str(part) for part in parts],
@@ -354,7 +356,8 @@ def run_command(
                 if line is None:
                     open_streams.discard(label)
                     continue
-                print(line, end="")
+                if log_output:
+                    print(line, end="")
             except queue.Empty:
                 if heartbeat is not None and heartbeat_interval_sec:
                     heartbeat()
@@ -378,10 +381,11 @@ def run_command(
             text=True,
             capture_output=True,
         )
-        if completed.stdout:
-            print(completed.stdout)
-        if completed.stderr:
-            print(completed.stderr)
+        if log_output:
+            if completed.stdout:
+                print(completed.stdout)
+            if completed.stderr:
+                print(completed.stderr)
     if check and completed.returncode != 0:
         raise subprocess.CalledProcessError(
             completed.returncode,

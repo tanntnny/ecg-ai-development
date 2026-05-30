@@ -619,6 +619,148 @@ def build_digitization_progress_update(
     return detail, message
 
 
+def build_reused_segmentation_chunk_profile(job: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "part_id": int(job["part_id"]),
+        "num_parts": int(job["num_parts"]),
+        "image_count": int(job["image_count"]),
+        "case_ids": list(job["case_ids"]),
+        "device": str(job["device_label"]),
+        "command_text": shell_join(job["command"]),
+        "duration_sec": 0.0,
+        "images_per_sec": None,
+        "returncode": 0,
+        "stdout_tail": "",
+        "stderr_tail": "",
+        "gpu_before": None,
+        "gpu_after": None,
+        "reused_existing": True,
+    }
+
+
+def partition_segmentation_jobs_for_resume(
+    chunk_jobs: list[dict[str, Any]],
+    *,
+    segmentation_workspace_dir: Path,
+) -> tuple[dict[int, dict[str, Any]], list[dict[str, Any]]]:
+    reused_profiles: dict[int, dict[str, Any]] = {}
+    pending_jobs: list[dict[str, Any]] = []
+    for job in chunk_jobs:
+        case_ids = list(job["case_ids"])
+        if case_ids and all((segmentation_workspace_dir / f"{case_id}.png").is_file() for case_id in case_ids):
+            reused_profiles[int(job["part_id"])] = build_reused_segmentation_chunk_profile(job)
+            continue
+        pending_jobs.append(job)
+    return reused_profiles, pending_jobs
+
+
+def completed_images_for_part_ids(
+    chunk_profiles_by_part: dict[int, dict[str, Any]],
+    *,
+    before_part_id: int | None = None,
+) -> int:
+    total = 0
+    for part_id, profile in chunk_profiles_by_part.items():
+        if before_part_id is not None and part_id >= before_part_id:
+            continue
+        if int(profile["returncode"]) == 0:
+            total += int(profile["image_count"])
+    return total
+
+
+def build_expected_digitization_paths(
+    *,
+    record_id: str,
+    raw_mask_dir: Path,
+    overlay_dir: Path,
+    digitized_dir: Path,
+    hybrid_metadata_dir: Path | None,
+    trace_metadata_dir: Path | None,
+    hybrid_bundle: dict[str, Any] | None,
+    postprocess_mode: str,
+) -> dict[str, Path]:
+    paths = {
+        "raw_mask_path": raw_mask_dir / f"{record_id}.png",
+        "overlay_path": overlay_dir / f"{record_id}.png",
+        "digitized_dat_path": digitized_dir / f"{record_id}.dat",
+        "digitized_hea_path": digitized_dir / f"{record_id}.hea",
+    }
+    if hybrid_bundle is not None and hybrid_metadata_dir is not None:
+        paths["hybrid_metadata_path"] = hybrid_metadata_dir / f"{record_id}.json"
+    if postprocess_mode == "viterbi_trace" and trace_metadata_dir is not None:
+        paths["trace_metadata_path"] = trace_metadata_dir / f"{record_id}.json"
+    return paths
+
+
+def build_reused_digitization_profile(
+    row: dict[str, Any],
+    *,
+    raw_mask_dir: Path,
+    overlay_dir: Path,
+    digitized_dir: Path,
+    hybrid_metadata_dir: Path | None,
+    trace_metadata_dir: Path | None,
+    hybrid_bundle: dict[str, Any] | None,
+    postprocess_mode: str,
+) -> dict[str, Any]:
+    record_id = str(row["record_id"])
+    output_paths = build_expected_digitization_paths(
+        record_id=record_id,
+        raw_mask_dir=raw_mask_dir,
+        overlay_dir=overlay_dir,
+        digitized_dir=digitized_dir,
+        hybrid_metadata_dir=hybrid_metadata_dir,
+        trace_metadata_dir=trace_metadata_dir,
+        hybrid_bundle=hybrid_bundle,
+        postprocess_mode=postprocess_mode,
+    )
+    return {
+        "record_id": record_id,
+        "raw_mask_path": str(output_paths["raw_mask_path"].resolve()),
+        "overlay_path": str(output_paths["overlay_path"].resolve()),
+        "digitized_dat_path": str(output_paths["digitized_dat_path"].resolve()),
+        "digitized_hea_path": str(output_paths["digitized_hea_path"].resolve()),
+        "signal_shape": None,
+        "hybrid_metadata_path": (
+            str(output_paths["hybrid_metadata_path"].resolve())
+            if "hybrid_metadata_path" in output_paths
+            else None
+        ),
+        "trace_metadata_path": (
+            str(output_paths["trace_metadata_path"].resolve())
+            if "trace_metadata_path" in output_paths
+            else None
+        ),
+        "status": "completed",
+        "duration_sec": 0.0,
+        "reused_existing": True,
+    }
+
+
+def digitization_outputs_exist(
+    row: dict[str, Any],
+    *,
+    raw_mask_dir: Path,
+    overlay_dir: Path,
+    digitized_dir: Path,
+    hybrid_metadata_dir: Path | None,
+    trace_metadata_dir: Path | None,
+    hybrid_bundle: dict[str, Any] | None,
+    postprocess_mode: str,
+) -> bool:
+    output_paths = build_expected_digitization_paths(
+        record_id=str(row["record_id"]),
+        raw_mask_dir=raw_mask_dir,
+        overlay_dir=overlay_dir,
+        digitized_dir=digitized_dir,
+        hybrid_metadata_dir=hybrid_metadata_dir,
+        trace_metadata_dir=trace_metadata_dir,
+        hybrid_bundle=hybrid_bundle,
+        postprocess_mode=postprocess_mode,
+    )
+    return all(path.is_file() for path in output_paths.values())
+
+
 def chunk_case_records(staged_df: pd.DataFrame, images_per_chunk: int) -> list[pd.DataFrame]:
     staged_rows = staged_df[staged_df["status"] == "staged"].copy().reset_index(drop=True)
     if staged_rows.empty:
@@ -1050,6 +1192,7 @@ def run_segmentation_chunk_job(
     profiling_enabled: bool,
     profiling_mode: str,
     stream_output: bool,
+    log_output: bool,
     heartbeat_interval_sec: float | None = None,
     heartbeat: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
@@ -1064,6 +1207,7 @@ def run_segmentation_chunk_job(
         env=chunk_env,
         check=False,
         stream_output=stream_output,
+        log_output=log_output,
         heartbeat_interval_sec=heartbeat_interval_sec,
         heartbeat=heartbeat,
     )
@@ -1104,6 +1248,7 @@ def digitize_prediction_rows(
     profiling_enabled: bool,
     torch_profiler_max_images: int,
     allow_failures: bool,
+    resume_existing: bool,
     max_workers: int = 1,
     progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
 ) -> list[dict[str, Any]]:
@@ -1114,6 +1259,35 @@ def digitize_prediction_rows(
     worker_count = max(1, min(int(max_workers), total_rows))
     completed_count = 0
     rows_by_index: dict[int, dict[str, Any]] = {}
+    pending_rows: list[tuple[int, dict[str, Any]]] = []
+
+    for index, row in enumerate(staged_df.to_dict("records"), start=1):
+        if resume_existing and digitization_outputs_exist(
+            row,
+            raw_mask_dir=raw_mask_dir,
+            overlay_dir=overlay_dir,
+            digitized_dir=digitized_dir,
+            hybrid_metadata_dir=hybrid_metadata_dir,
+            trace_metadata_dir=trace_metadata_dir,
+            hybrid_bundle=hybrid_bundle,
+            postprocess_mode=postprocess_mode,
+        ):
+            result = build_reused_digitization_profile(
+                row,
+                raw_mask_dir=raw_mask_dir,
+                overlay_dir=overlay_dir,
+                digitized_dir=digitized_dir,
+                hybrid_metadata_dir=hybrid_metadata_dir,
+                trace_metadata_dir=trace_metadata_dir,
+                hybrid_bundle=hybrid_bundle,
+                postprocess_mode=postprocess_mode,
+            )
+            rows_by_index[index] = result
+            completed_count += 1
+            if progress_callback is not None:
+                progress_callback(completed_count, total_rows, result)
+            continue
+        pending_rows.append((index, row))
 
     def digitize_single_prediction(index: int, row: dict[str, Any]) -> dict[str, Any]:
         started = time.time()
@@ -1153,18 +1327,20 @@ def digitize_prediction_rows(
         result["row_index"] = index
         return result
 
-    with ThreadPoolExecutor(max_workers=worker_count) as executor:
-        futures = {
-            executor.submit(digitize_single_prediction, index, row): index
-            for index, row in enumerate(staged_df.to_dict("records"), start=1)
-        }
-        for future in as_completed(futures):
-            result = future.result()
-            row_index = int(result.pop("row_index"))
-            rows_by_index[row_index] = result
-            completed_count += 1
-            if progress_callback is not None:
-                progress_callback(completed_count, total_rows, result)
+    if pending_rows:
+        pending_worker_count = max(1, min(worker_count, len(pending_rows)))
+        with ThreadPoolExecutor(max_workers=pending_worker_count) as executor:
+            futures = {
+                executor.submit(digitize_single_prediction, index, row): index
+                for index, row in pending_rows
+            }
+            for future in as_completed(futures):
+                result = future.result()
+                row_index = int(result.pop("row_index"))
+                rows_by_index[row_index] = result
+                completed_count += 1
+                if progress_callback is not None:
+                    progress_callback(completed_count, total_rows, result)
 
     profiles = [rows_by_index[index] for index in range(1, total_rows + 1)]
     successful = [profile for profile in profiles if profile["status"] == "completed"]
@@ -1202,6 +1378,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     digitize_num_workers = max(1, int(cfg.get("digitize_num_workers", 1)))
     prepared_inputs = bool(cfg.get("prepared_inputs", False))
     allow_failures = bool(cfg.get("allow_failures", True))
+    resume_existing = bool(cfg.get("resume_existing", False))
     profiling_enabled = bool(cfg.get("profiling_enabled", True))
     profiling_mode = str(cfg.get("profiling_mode", "stage+gpu"))
     segmentation_progress_interval_sec_raw = float(cfg.get("segmentation_progress_interval_sec", 30.0))
@@ -1292,7 +1469,9 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "profiling_enabled": profiling_enabled,
             "profiling_mode": profiling_mode,
             "postprocess_mode": postprocess_mode,
+            "resume_existing": resume_existing,
         },
+        resume_existing=resume_existing,
     )
 
     tracker.start_stage("collect_input_inventory", detail={"input_image_dir": input_image_dir})
@@ -1315,7 +1494,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         raise
     tracker.complete_stage("preflight", result={"checks": int(len(preflight_df))})
 
-    if bool(cfg.get("overwrite_run_output", True)):
+    if bool(cfg.get("overwrite_run_output", True)) and not resume_existing:
         for path in (
             segmentation_workspace_dir,
             raw_mask_dir,
@@ -1409,19 +1588,50 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                     "env_overrides": dict(slot["env_overrides"]),
                 }
             )
+        chunk_profiles_by_part, pending_chunk_jobs = (
+            partition_segmentation_jobs_for_resume(
+                chunk_jobs,
+                segmentation_workspace_dir=segmentation_workspace_dir,
+            )
+            if resume_existing
+            else ({}, chunk_jobs)
+        )
+        for part_id in sorted(chunk_profiles_by_part):
+            profile = chunk_profiles_by_part[part_id]
+            tracker.update_stage(
+                "run_batched_segmentation",
+                detail={
+                    "progress": {
+                        "completed_chunks": len(chunk_profiles_by_part),
+                        "total_chunks": total_chunks,
+                        "completed_images": completed_images_for_part_ids(chunk_profiles_by_part),
+                        "total_images": total_images,
+                        "last_completed_chunk": {
+                            "part_id": part_id + 1,
+                            "image_count": int(profile["image_count"]),
+                            "device": str(profile["device"]),
+                            "reused_existing": True,
+                        },
+                    }
+                },
+                result={"latest_chunk": profile},
+                message=f"Reusing segmentation chunk {part_id + 1}/{total_chunks} from existing masks",
+            )
         resolved_segmentation_concurrency = max(
             1,
-            min(segmentation_max_concurrency, len(segmentation_device_slots), len(chunk_jobs)),
+            min(segmentation_max_concurrency, len(segmentation_device_slots), max(len(pending_chunk_jobs), 1)),
         )
-        chunk_profiles_by_part: dict[int, dict[str, Any]] = {}
 
-        if resolved_segmentation_concurrency == 1:
-            completed_images_before_chunk = 0
-            for job in chunk_jobs:
+        if pending_chunk_jobs and resolved_segmentation_concurrency == 1:
+            for job in pending_chunk_jobs:
                 part_id = int(job["part_id"])
                 chunk_image_count = int(job["image_count"])
                 case_ids = list(job["case_ids"])
                 device_label = str(job["device_label"])
+                completed_images_before_chunk = completed_images_for_part_ids(
+                    chunk_profiles_by_part,
+                    before_part_id=part_id,
+                )
                 tracker.update_stage(
                     "run_batched_segmentation",
                     detail={
@@ -1471,7 +1681,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                     env_base=env,
                     profiling_enabled=profiling_enabled,
                     profiling_mode=profiling_mode,
-                    stream_output=True,
+                    stream_output=False,
+                    log_output=False,
                     heartbeat_interval_sec=segmentation_progress_interval_sec,
                     heartbeat=emit_chunk_progress,
                 )
@@ -1496,9 +1707,8 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                     result={"latest_chunk": chunk_profile},
                     message=f"Segmentation chunk {part_id + 1}/{total_chunks} finished",
                 )
-                completed_images_before_chunk += chunk_image_count
-        else:
-            pending_jobs: deque[dict[str, Any]] = deque(chunk_jobs)
+        elif pending_chunk_jobs:
+            pending_jobs: deque[dict[str, Any]] = deque(pending_chunk_jobs)
             active_jobs_by_future: dict[Any, dict[str, Any]] = {}
             started_at = time.time()
             poll_timeout = segmentation_progress_interval_sec or 1.0
@@ -1535,6 +1745,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
                             profiling_enabled=profiling_enabled,
                             profiling_mode=profiling_mode,
                             stream_output=False,
+                            log_output=False,
                         )
                         active_jobs_by_future[future] = job
 
@@ -1656,6 +1867,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             profiling_enabled=profiling_enabled,
             torch_profiler_max_images=int(cfg.get("torch_profiler_max_images", 4)),
             allow_failures=allow_failures,
+            resume_existing=resume_existing,
             max_workers=digitize_num_workers,
             progress_callback=lambda completed, total, result: (
                 lambda detail, message: tracker.update_stage(

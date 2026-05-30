@@ -72,8 +72,11 @@ def test_ecg_digitiser_infer_batch_preset_targets_traced_external_inference() ->
     assert cfg.inference.params["run_input_dir"] == "data/extracted-ecg-v2/preprocessed/images"
     assert cfg.inference.params["work_dir"] == "outputs/ecg-digitiser-infer-batch"
     assert cfg.inference.params["model_dir"] == "outputs/ecg-digitiser-train-tiny/model"
+    assert cfg.inference.params["images_per_chunk"] == 128
     assert cfg.inference.params["prepared_inputs"] is True
     assert cfg.inference.params["digitize_num_workers"] == 32
+    assert cfg.inference.params["resume_existing"] is True
+    assert cfg.inference.params["overwrite_run_output"] is False
     assert cfg.inference.params["postprocess_mode"] == "viterbi_trace"
     assert cfg.inference.params["trace"]["end_prior_weight"] == pytest.approx(0.8)
     assert cfg.runtime.output_dir == str(ROOT / "outputs/ecg-digitiser-infer-batch")

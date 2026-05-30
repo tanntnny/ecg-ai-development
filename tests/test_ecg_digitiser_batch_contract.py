@@ -250,6 +250,44 @@ def test_build_digitization_progress_update_reports_elapsed_time() -> None:
     assert message == "Digitized 38/100 images (94s elapsed)"
 
 
+def test_partition_segmentation_jobs_for_resume_reuses_completed_chunks(tmp_path: Path) -> None:
+    workspace_dir = tmp_path / "segmentation-workspace"
+    workspace_dir.mkdir()
+    (workspace_dir / "case-a.png").write_bytes(b"mask")
+    (workspace_dir / "case-b.png").write_bytes(b"mask")
+
+    chunk_jobs = [
+        {
+            "part_id": 0,
+            "num_parts": 2,
+            "image_count": 2,
+            "case_ids": ["case-a", "case-b"],
+            "command": ["nnUNetv2_predict"],
+            "device_label": "cuda:0",
+            "env_overrides": {},
+        },
+        {
+            "part_id": 1,
+            "num_parts": 2,
+            "image_count": 1,
+            "case_ids": ["case-c"],
+            "command": ["nnUNetv2_predict"],
+            "device_label": "cuda:0",
+            "env_overrides": {},
+        },
+    ]
+
+    reused_profiles, pending_jobs = batch_module.partition_segmentation_jobs_for_resume(
+        chunk_jobs,
+        segmentation_workspace_dir=workspace_dir,
+    )
+
+    assert list(reused_profiles) == [0]
+    assert reused_profiles[0]["reused_existing"] is True
+    assert reused_profiles[0]["returncode"] == 0
+    assert [job["part_id"] for job in pending_jobs] == [1]
+
+
 def test_resolve_segmentation_device_slots_maps_cuda_indices() -> None:
     slots = batch_module.resolve_segmentation_device_slots(
         device_text="cuda",
@@ -324,6 +362,7 @@ def test_digitize_prediction_rows_reports_count_progress_and_preserves_row_order
         profiling_enabled=False,
         torch_profiler_max_images=4,
         allow_failures=False,
+        resume_existing=False,
         max_workers=3,
         progress_callback=lambda completed, total, result: progress_updates.append(
             (completed, total, str(result["record_id"]))
@@ -333,3 +372,70 @@ def test_digitize_prediction_rows_reports_count_progress_and_preserves_row_order
     assert [profile["record_id"] for profile in profiles] == ["case-a", "case-b", "case-c"]
     assert [profile["status"] for profile in profiles] == ["completed", "completed", "completed"]
     assert [update[:2] for update in progress_updates] == [(1, 3), (2, 3), (3, 3)]
+
+
+def test_digitize_prediction_rows_reuses_existing_outputs_when_resume_enabled(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    staged_df = pd.DataFrame(
+        [
+            {"record_id": "case-a", "staged_input_path": str(tmp_path / "case-a.png")},
+            {"record_id": "case-b", "staged_input_path": str(tmp_path / "case-b.png")},
+        ]
+    )
+    raw_mask_dir = tmp_path / "segmentation-raw"
+    overlay_dir = tmp_path / "segmentation-overlay"
+    digitized_dir = tmp_path / "digitized"
+    trace_metadata_dir = tmp_path / "trace-metadata"
+    for directory in (raw_mask_dir, overlay_dir, digitized_dir, trace_metadata_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    (raw_mask_dir / "case-a.png").write_bytes(b"mask")
+    (overlay_dir / "case-a.png").write_bytes(b"overlay")
+    (digitized_dir / "case-a.dat").write_bytes(b"dat")
+    (digitized_dir / "case-a.hea").write_text("hea", encoding="utf-8")
+    (trace_metadata_dir / "case-a.json").write_text("{}", encoding="utf-8")
+
+    processed_record_ids: list[str] = []
+
+    def fake_process_prediction_row(row: dict[str, str], **_: object) -> dict[str, object]:
+        record_id = str(row["record_id"])
+        processed_record_ids.append(record_id)
+        return {
+            "record_id": record_id,
+            "raw_mask_path": f"/tmp/{record_id}.png",
+            "overlay_path": f"/tmp/{record_id}.png",
+            "digitized_dat_path": f"/tmp/{record_id}.dat",
+            "digitized_hea_path": f"/tmp/{record_id}.hea",
+            "signal_shape": [100, 12],
+            "trace_metadata_path": f"/tmp/{record_id}.json",
+        }
+
+    monkeypatch.setattr(batch_module, "process_prediction_row", fake_process_prediction_row)
+
+    profiles = batch_module.digitize_prediction_rows(
+        staged_df,
+        helper_module=SimpleNamespace(),
+        segmentation_workspace_dir=tmp_path / "segmentation-workspace",
+        raw_mask_dir=raw_mask_dir,
+        overlay_dir=overlay_dir,
+        digitized_dir=digitized_dir,
+        hybrid_metadata_dir=None,
+        trace_metadata_dir=trace_metadata_dir,
+        hybrid_bundle=None,
+        postprocess_mode="viterbi_trace",
+        trace_cfg={},
+        profiling_mode="stage+gpu",
+        profiler_trace_dir=tmp_path / "profiler-traces",
+        profiling_enabled=False,
+        torch_profiler_max_images=4,
+        allow_failures=False,
+        resume_existing=True,
+        max_workers=2,
+    )
+
+    assert processed_record_ids == ["case-b"]
+    assert [profile["record_id"] for profile in profiles] == ["case-a", "case-b"]
+    assert profiles[0]["reused_existing"] is True
+    assert profiles[1]["status"] == "completed"
