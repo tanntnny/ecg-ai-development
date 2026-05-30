@@ -43,6 +43,7 @@ inference:
     prepared_inputs: true
     digitize_num_workers: 1
     digitization_timing_enabled: true
+    digitization_phase_logging_enabled: true
     digitization_progress_interval_sec: 10
     allow_failures: true
     profiling_enabled: true

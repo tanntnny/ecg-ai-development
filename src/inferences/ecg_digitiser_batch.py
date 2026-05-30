@@ -1016,15 +1016,22 @@ def process_prediction_row(
     profiler_trace_dir: Path,
     enable_torch_profiler: bool,
     phase_durations_sec: dict[str, float] | None = None,
+    phase_logging_enabled: bool = False,
 ) -> dict[str, Any]:
+    record_id = str(row["record_id"])
+
     def timed_call(name: str, func: Callable[[], Any]) -> Any:
+        if phase_logging_enabled:
+            print(f"[digitize-phase] {record_id} start {name}")
         started = time.perf_counter()
         result = func()
+        elapsed_sec = round(time.perf_counter() - started, 4)
         if phase_durations_sec is not None:
-            phase_durations_sec[name] = round(time.perf_counter() - started, 4)
+            phase_durations_sec[name] = elapsed_sec
+        if phase_logging_enabled:
+            print(f"[digitize-phase] {record_id} done {name} ({elapsed_sec:.4f}s)")
         return result
 
-    record_id = str(row["record_id"])
     staged_input_path = Path(str(row["staged_input_path"]))
     workspace_mask_path = segmentation_workspace_dir / f"{record_id}.png"
     if not workspace_mask_path.is_file():
@@ -1429,6 +1436,7 @@ def digitize_prediction_rows(
     status_callback: Callable[[dict[str, Any], str | None], None] | None = None,
     progress_interval_sec: float | None = 30.0,
     timing_log_path: Path | None = None,
+    phase_logging_enabled: bool = False,
 ) -> list[dict[str, Any]]:
     total_rows = len(staged_df)
     if total_rows == 0:
@@ -1495,6 +1503,7 @@ def digitize_prediction_rows(
                     and index <= torch_profiler_max_images
                 ),
                 phase_durations_sec=phase_durations_sec,
+                phase_logging_enabled=phase_logging_enabled,
             )
             result["status"] = "completed"
             result["duration_sec"] = round(time.time() - started, 4)
@@ -1620,6 +1629,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         else None
     )
     digitization_timing_enabled = bool(cfg.get("digitization_timing_enabled", False))
+    digitization_phase_logging_enabled = bool(cfg.get("digitization_phase_logging_enabled", False))
     hybrid_refiner_checkpoint = normalize_path(cfg.get("hybrid_refiner_checkpoint"), project_root)
 
     staged_input_dir = normalize_path(cfg.get("run_input_dir"), project_root) or (work_dir / "input").resolve()
@@ -1678,6 +1688,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             ("Digitize Workers", digitize_num_workers),
             ("Digitize Progress Interval (s)", digitization_progress_interval_sec or "disabled"),
             ("Digitize Timing Profile", digitization_timing_log_path if digitization_timing_enabled else "disabled"),
+            ("Digitize Phase Logging", digitization_phase_logging_enabled),
             ("Profiling Mode", profiling_mode if profiling_enabled else "none"),
             ("Postprocess Mode", postprocess_mode),
             ("Hybrid Refiner", hybrid_refiner_checkpoint or "disabled"),
@@ -1710,6 +1721,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "digitization_progress_interval_sec": digitization_progress_interval_sec,
             "digitization_timing_enabled": digitization_timing_enabled,
             "digitization_timing_log_path": digitization_timing_log_path if digitization_timing_enabled else None,
+            "digitization_phase_logging_enabled": digitization_phase_logging_enabled,
             "profiling_enabled": profiling_enabled,
             "profiling_mode": profiling_mode,
             "postprocess_mode": postprocess_mode,
@@ -2129,6 +2141,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             max_workers=digitize_num_workers,
             progress_interval_sec=digitization_progress_interval_sec,
             timing_log_path=digitization_timing_log_path if digitization_timing_enabled else None,
+            phase_logging_enabled=digitization_phase_logging_enabled,
             progress_callback=lambda completed, total, result: (
                 lambda detail, message: tracker.update_stage(
                     "digitize_predictions",
@@ -2160,6 +2173,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
             "digitize_num_workers": digitize_num_workers,
             "digitization_timing_enabled": digitization_timing_enabled,
             "digitization_timing_log_path": digitization_timing_log_path if digitization_timing_enabled else None,
+            "digitization_phase_logging_enabled": digitization_phase_logging_enabled,
         },
     )
 
