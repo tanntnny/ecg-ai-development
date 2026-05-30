@@ -97,6 +97,7 @@ def test_ecg_digitiser_infer_batch_smoke_preset_targets_traced_external_inferenc
     assert cfg.prepare.name == "prepare_ecg_digitiser_infer_inputs"
     assert cfg.prepare.params["input_image_dir"] == "data/extracted-ecg-v2/raw/images"
     assert cfg.prepare.params["run_input_dir"] == "outputs/ecg-digitiser-infer-batch-smoke/input"
+    assert cfg.prepare.params["max_inputs"] == 8
     assert cfg.prepare.params["prepare_num_workers"] == 8
     assert cfg.prepare.params["crop_and_rotate"]["enabled"] is True
     assert cfg.prepare.params["crop_and_rotate"]["dense_crop"]["trim_min_retained_ratio"] == pytest.approx(0.9)

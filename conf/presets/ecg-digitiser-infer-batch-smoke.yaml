@@ -1,5 +1,5 @@
 id: ecg-digitiser-infer-batch-smoke
-description: Bounded traced ECG-Digitiser batch inference smoke run that rewrites staged outputs from scratch.
+description: Bounded traced ECG-Digitiser batch inference smoke run that stages a small crop-and-rotate subset.
 engine: external_ecg_digitiser
 data:
   name: ecg_digitiser
@@ -19,6 +19,7 @@ prepare:
     input_image_dir: data/extracted-ecg-v2/raw/images
     run_input_dir: outputs/ecg-digitiser-infer-batch-smoke/input
     work_dir: outputs/ecg-digitiser-infer-batch-smoke
+    max_inputs: 8
     prepare_num_workers: 8
     allow_failures: true
     crop_and_rotate:

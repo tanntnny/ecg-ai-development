@@ -64,6 +64,12 @@ def collect_input_inventory(image_dir: Path) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def limit_input_inventory(inventory_df: pd.DataFrame, max_inputs: int) -> pd.DataFrame:
+    if max_inputs < 0:
+        return inventory_df
+    return inventory_df.head(max_inputs).copy().reset_index(drop=True)
+
+
 def load_digitize_helper_module() -> Any:
     project_root = Path(rootutils.find_root(search_from=__file__, indicator=".project-root"))
     project_root_text = str(project_root)
@@ -214,11 +220,13 @@ def run(cfg: Any) -> None:
 
     allow_failures = bool(getattr(pipeline_cfg, "allow_failures", True))
     prepare_num_workers = max(1, int(getattr(pipeline_cfg, "prepare_num_workers", 1)))
+    max_inputs = int(getattr(pipeline_cfg, "max_inputs", -1))
     crop_and_rotate_cfg = build_crop_and_rotate_config(getattr(pipeline_cfg, "crop_and_rotate", None))
     helper_module = load_digitize_helper_module()
     helper_module_path = Path(str(getattr(helper_module, "__file__", project_root / "src/ecg_digitiser_helper.py"))).resolve()
 
-    selected_inputs_df = collect_input_inventory(input_image_dir)
+    available_inputs_df = collect_input_inventory(input_image_dir)
+    selected_inputs_df = limit_input_inventory(available_inputs_df, max_inputs)
     if selected_inputs_df.empty:
         raise RuntimeError("No input images selected. Check prepare.params.input_image_dir.")
 
@@ -229,7 +237,9 @@ def run(cfg: Any) -> None:
             ("Input Image Dir", input_image_dir),
             ("Prepared Image Dir", run_input_dir),
             ("Work Dir", work_dir),
+            ("Available Images", len(available_inputs_df)),
             ("Selected Images", len(selected_inputs_df)),
+            ("Max Inputs", max_inputs if max_inputs >= 0 else "all"),
             ("Prepare Workers", prepare_num_workers),
             ("Crop-And-Rotate", crop_and_rotate_cfg["enabled"]),
             ("Helper Module", helper_module_path),
@@ -249,6 +259,8 @@ def run(cfg: Any) -> None:
         metadata={
             "input_image_dir": input_image_dir,
             "run_input_dir": run_input_dir,
+            "available_images": int(len(available_inputs_df)),
+            "max_inputs": max_inputs,
             "prepare_num_workers": prepare_num_workers,
             "crop_and_rotate_enabled": bool(crop_and_rotate_cfg["enabled"]),
             "crop_and_rotate_config": crop_and_rotate_cfg if crop_and_rotate_cfg["enabled"] else None,
@@ -257,7 +269,14 @@ def run(cfg: Any) -> None:
     )
 
     tracker.start_stage("collect_input_inventory", detail={"input_image_dir": input_image_dir})
-    tracker.complete_stage("collect_input_inventory", result={"selected_images": int(len(selected_inputs_df))})
+    tracker.complete_stage(
+        "collect_input_inventory",
+        result={
+            "available_images": int(len(available_inputs_df)),
+            "selected_images": int(len(selected_inputs_df)),
+            "max_inputs": max_inputs,
+        },
+    )
 
     staging_manifest_df = tracker.run_stage(
         "crop-and-rotate",
@@ -286,6 +305,8 @@ def run(cfg: Any) -> None:
         ),
         detail={
             "run_input_dir": run_input_dir,
+            "available_images": int(len(available_inputs_df)),
+            "max_inputs": max_inputs,
             "prepare_num_workers": prepare_num_workers,
             "crop_and_rotate_enabled": bool(crop_and_rotate_cfg["enabled"]),
         },
@@ -297,7 +318,9 @@ def run(cfg: Any) -> None:
         "input_image_dir": str(input_image_dir),
         "prepared_image_dir": str(run_input_dir),
         "work_dir": str(work_dir),
+        "available_images": int(len(available_inputs_df)),
         "selected_images": int(len(selected_inputs_df)),
+        "max_inputs": max_inputs,
         "prepared_images": int(len(prepared_df)),
         "prepare_num_workers": prepare_num_workers,
         "crop_and_rotate_enabled": bool(crop_and_rotate_cfg["enabled"]),
