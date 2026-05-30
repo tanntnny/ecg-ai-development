@@ -208,7 +208,17 @@ def test_prepare_ecg_digitiser_infer_inputs_workflow_uses_crop_and_rotate_stage(
                 work_dir=str(work_dir),
                 prepare_num_workers=1,
                 allow_failures=False,
-                crop_and_rotate={"enabled": True},
+                crop_and_rotate=SimpleNamespace(
+                    enabled=True,
+                    alignment_method="longest_lines_then_helper",
+                    dense_crop=SimpleNamespace(
+                        step3_top_percent=30,
+                        step4_expand_px=32,
+                    ),
+                    artifact_filter=SimpleNamespace(
+                        enabled=True,
+                    ),
+                ),
             )
         )
     )
@@ -216,6 +226,30 @@ def test_prepare_ecg_digitiser_infer_inputs_workflow_uses_crop_and_rotate_stage(
     manifest_df = pd.read_csv(work_dir / "prepare_staging_manifest.csv")
     assert manifest_df["crop_and_rotate_applied"].tolist() == [True]
     assert manifest_df["alignment_source"].tolist() == ["longest_lines"]
+
+
+def test_build_crop_and_rotate_config_accepts_namespace_config() -> None:
+    cfg = prepare_module.build_crop_and_rotate_config(
+        SimpleNamespace(
+            enabled=True,
+            alignment_method="longest_lines_then_helper",
+            dense_crop=SimpleNamespace(
+                step3_top_percent=30,
+                step4_expand_px=32,
+            ),
+            artifact_filter=SimpleNamespace(
+                enabled=True,
+                dark_thresh=40,
+            ),
+        )
+    )
+
+    assert cfg["enabled"] is True
+    assert cfg["alignment_method"] == "longest_lines_then_helper"
+    assert cfg["dense_crop_step3_top_percent"] == 30
+    assert cfg["dense_crop_step4_expand_px"] == 32
+    assert cfg["artifact_enabled"] is True
+    assert cfg["artifact_dark_thresh"] == 40
 
 
 def test_resolve_nnunet_predict_command_uses_predict_entry_point_fallback(monkeypatch) -> None:

@@ -15,13 +15,25 @@ from src.utils.image import (
 )
 
 
+def _coerce_config_section(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if value is not None and hasattr(value, "__dict__"):
+        return {
+            str(key): section_value
+            for key, section_value in vars(value).items()
+            if not str(key).startswith("_")
+        }
+    return {}
+
+
 def _cfg_section(cfg: Mapping[str, Any], key: str) -> dict[str, Any]:
-    value = cfg.get(key, {})
-    return dict(value) if isinstance(value, Mapping) else {}
+    value = _coerce_config_section(cfg).get(key, {})
+    return _coerce_config_section(value)
 
 
 def build_crop_and_rotate_config(cfg: Mapping[str, Any] | None) -> dict[str, Any]:
-    raw = dict(cfg) if isinstance(cfg, Mapping) else {}
+    raw = _coerce_config_section(cfg)
     dense_crop_cfg = _cfg_section(raw, "dense_crop")
     artifact_cfg = _cfg_section(raw, "artifact_filter")
 
