@@ -29,8 +29,8 @@ train:
     verify_dataset_integrity: true
     plan_and_preprocess: true
     clean: false
-    fingerprint_processes: 24
-    preprocess_processes: 24
+    fingerprint_processes: 48
+    preprocess_processes: 48
     da_processes: 16
     device: cuda
     num_gpus: 1
@@ -50,6 +50,6 @@ slurm:
   nodes: 1
   ntasks_per_node: 1
   gpus_per_node: 1
-  cpus_per_task: 32
+  cpus_per_task: 64
   output: logs/%x-%j.out
   error: logs/%x-%j.err

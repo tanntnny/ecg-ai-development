@@ -320,7 +320,7 @@ def run(cfg: PresetConfig) -> None:
         vendored_nnunet_root=vendored_nnunet_root,
         pretrained_weights=pretrained_weights,
     )
-    console.print(build_check_table(preflight_df, title="nnU-Net Train Preflight"))
+    console.print(build_check_table("nnU-Net Train Preflight", preflight_df.to_dict("records")))
     tracker.run_stage("preflight", lambda: preflight_df.to_dict("records"))
     _assert_preflight(preflight_df)
 
