@@ -21,6 +21,10 @@ prepare:
     resample_factor: 3
     plotted_pixels_key: dense_plotted_pixels
     no_split: false
+    generator_parallel: true
+    generator_workers: 48
+    densify_workers: 48
+    nnunet_workers: 48
     generator:
       args:
       - --print_header
@@ -65,7 +69,6 @@ inference:
   checkpoint: best
 slurm:
   enabled: true
-  account: null
   partition: null
   qos: null
   time: 08:00:00
@@ -73,8 +76,5 @@ slurm:
   ntasks_per_node: 1
   gpus_per_node: null
   cpus_per_task: 64
-  mem: 64G
-  constraint: null
   output: logs/%x-%j.out
   error: logs/%x-%j.err
-  use_srun: false

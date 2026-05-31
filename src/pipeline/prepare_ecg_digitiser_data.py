@@ -272,9 +272,19 @@ def run(cfg: Any) -> None:
 
     generator_cfg = getattr(pipeline_cfg, "generator", None)
     generator_args = [str(arg) for arg in getattr(generator_cfg, "args", [])] if generator_cfg is not None else []
-    parallel_requested = coerce_bool(os.environ.get("ECG_DIGITISER_GENERATOR_PARALLEL", ""), default=False)
-    parallel_workers_text = str(os.environ.get("ECG_DIGITISER_GENERATOR_WORKERS", "")).strip()
+    raw_parallel_requested = os.environ.get(
+        "ECG_DIGITISER_GENERATOR_PARALLEL",
+        getattr(pipeline_cfg, "generator_parallel", None),
+    )
+    parallel_requested = coerce_bool(raw_parallel_requested, default=False)
+    raw_parallel_workers = os.environ.get(
+        "ECG_DIGITISER_GENERATOR_WORKERS",
+        getattr(pipeline_cfg, "generator_workers", None),
+    )
+    parallel_workers_text = str(raw_parallel_workers).strip() if raw_parallel_workers not in (None, "") else ""
     parallel_workers = int(parallel_workers_text) if parallel_workers_text else None
+    if not parallel_requested and parallel_workers is not None and parallel_workers > 1:
+        parallel_requested = True
     generator_args = with_parallel_generator_args(
         generator_args,
         enable_parallel=parallel_requested,

@@ -22,6 +22,10 @@ prepare:
     plotted_pixels_key: dense_plotted_pixels
     no_split: true
     max_records: 8
+    generator_parallel: true
+    generator_workers: 8
+    densify_workers: 8
+    nnunet_workers: 8
     generator:
       args:
       - --print_header
