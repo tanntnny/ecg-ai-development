@@ -1,0 +1,100 @@
+id: ecg-digitiser-pretrain-single-label
+description: Prepare PTB-XL single-label data and pretrain an nnU-Net checkpoint for extracted-ecg-v2 fine-tuning.
+engine: external_ecg_digitiser
+runtime:
+  deterministic: false
+data:
+  name: ecg_digitiser
+  params:
+    dataset_root: outputs/ecg-digitiser-pretrain-single-label/Dataset500_Signals
+model:
+  name: ecg_digitiser
+download:
+  enabled: false
+prepare:
+  enabled: true
+  name: prepare_ecg_digitiser_data
+  params:
+    source_manifest: outputs/ecg-digitiser-data/source_manifest.json
+    repo_dir: external/ECG-Digitiser
+    work_dir: outputs/ecg-digitiser-pretrain-single-label
+    prepared_records_dir: outputs/ecg-digitiser-pretrain-single-label/records500_prepared
+    generated_images_dir: outputs/ecg-digitiser-pretrain-single-label/records500_prepared_w_images
+    dataset_output_dir: outputs/ecg-digitiser-pretrain-single-label/Dataset500_Signals
+    generator_python: python
+    resample_factor: 3
+    plotted_pixels_key: dense_plotted_pixels
+    no_split: false
+    generator_parallel: true
+    generator_workers: 24
+    densify_workers: 24
+    nnunet_workers: 24
+    generator:
+      args:
+      - --print_header
+      - --store_config
+      - '2'
+      - --mask_unplotted_samples
+      - --lead_name_bbox
+      - --lead_bbox
+      - --random_print_header
+      - '0.7'
+      - --calibration_pulse
+      - '0.6'
+      - -rot
+      - '5'
+      - --num_images_per_ecg
+      - '1'
+      - --random_bw
+      - '0.1'
+    dataset:
+      move: false
+      mask: true
+      mask_multilabel: false
+      rgba_to_rgb: true
+      rgb_to_gray: true
+      gray_to_rgb: false
+      rotate_image: true
+train:
+  enabled: true
+  name: ecg_digitiser_train
+  params:
+    repo_dir: external/ECG-Digitiser
+    dataset_root: outputs/ecg-digitiser-pretrain-single-label/Dataset500_Signals
+    dataset_name: Dataset500_Signals
+    dataset_id: 500
+    model_dir: outputs/ecg-digitiser-pretrain-single-label/model
+    configuration: 2d
+    fold: all
+    trainer_name: nnUNetTrainer_20epochs
+    plans_name: nnUNetPlans
+    verify_dataset_integrity: true
+    plan_and_preprocess: true
+    clean: false
+    fingerprint_processes: 24
+    preprocess_processes: 24
+    da_processes: 16
+    device: cuda
+    num_gpus: 1
+eval:
+  enabled: false
+  checkpoint: best
+  metrics: []
+inference:
+  enabled: false
+  checkpoint: best
+slurm:
+  enabled: true
+  account: null
+  partition: gpu
+  qos: null
+  time: 08:00:00
+  nodes: 1
+  ntasks_per_node: 1
+  gpus_per_node: 1
+  cpus_per_task: 32
+  mem: 64G
+  constraint: a100
+  output: logs/%x-%j.out
+  error: logs/%x-%j.err
+  use_srun: false

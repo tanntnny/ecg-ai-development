@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import random
@@ -198,10 +199,11 @@ def _count_nonempty_leads(points_by_lead: dict[str, np.ndarray]) -> int:
     return count
 
 
-def rasterize_multilabel_mask(
+def rasterize_mask(
     points_by_lead: dict[str, np.ndarray],
     *,
     shape: tuple[int, int],
+    multilabel: bool = True,
     line_thickness: int = 1,
     point_radius: int = 1,
 ) -> np.ndarray:
@@ -214,7 +216,7 @@ def rasterize_multilabel_mask(
         raise ValueError(f"point_radius must be non-negative, got {point_radius}.")
     mask = np.zeros((height, width), dtype=np.uint8)
     for lead in EXPECTED_LEADS:
-        label_value = LEAD_LABEL_MAPPING[lead]
+        label_value = LEAD_LABEL_MAPPING[lead] if multilabel else 1
         _draw_dense_polyline(
             mask,
             np.asarray(points_by_lead.get(lead, np.zeros((0, 2), dtype=np.float32))),
@@ -237,16 +239,117 @@ def _prepare_output_dirs(dataset_output_dir: Path) -> dict[str, Path]:
     return folders
 
 
-def _write_dataset_json(dataset_output_dir: Path, num_training: int) -> Path:
+def _write_dataset_json(dataset_output_dir: Path, num_training: int, *, mask_multilabel: bool) -> Path:
     dataset_json_path = dataset_output_dir / "dataset.json"
     dataset_json = {
         "channel_names": {"0": "Signals"},
-        "labels": {"background": 0, **LEAD_LABEL_MAPPING},
+        "labels": {"background": 0, **LEAD_LABEL_MAPPING} if mask_multilabel else {"background": 0, "signal": 1},
         "numTraining": int(num_training),
         "file_ending": ".png",
     }
     dataset_json_path.write_text(json.dumps(dataset_json, indent=2) + "\n", encoding="utf-8")
     return dataset_json_path
+
+
+def _sanitize_worker_count(value: Any, *, default: int = 1) -> int:
+    if value in (None, "", 0, "0"):
+        return default
+    return max(1, int(value))
+
+
+def _build_case_row(case_name: str, image_path: Path, points_csv: Path | None) -> dict[str, Any]:
+    return {
+        "case_name": case_name,
+        "source_image_path": str(image_path.resolve()),
+        "source_points_path": str(points_csv.resolve()) if points_csv is not None else "",
+        "status": "skipped",
+        "reason": "",
+        "split": "",
+        "lead_count": 0,
+        "transformed_rows": 0,
+        "image_height": 0,
+        "image_width": 0,
+    }
+
+
+def _prepare_case(
+    *,
+    image_path: Path,
+    points_csv: Path,
+    transform_config: Any,
+) -> dict[str, Any]:
+    case_name = _case_name_for_image(image_path)
+    row = _build_case_row(case_name, image_path, points_csv)
+    try:
+        transformed = recompute_transformed_case(image_path, points_csv, config=transform_config)
+        transformed_points = transformed["final_prethreshold_points"]
+        transformed_df = translated_points_to_df(transformed_points)
+        transformed_image = np.asarray(transformed["final_prethreshold_img"], dtype=np.uint8)
+        if transformed_df.empty:
+            raise RuntimeError("Transformed points are empty after rotate/crop/trim")
+        lead_count = _count_nonempty_leads(transformed_points)
+        row.update(
+            {
+                "lead_count": lead_count,
+                "transformed_rows": int(len(transformed_df)),
+                "image_height": int(transformed_image.shape[0]),
+                "image_width": int(transformed_image.shape[1]),
+                "input_coordinate_space": str(transformed.get("input_coordinate_space", "")),
+            }
+        )
+        if lead_count != len(EXPECTED_LEADS):
+            row["reason"] = "expected_12_unique_leads"
+            return {"case_name": case_name, "row": row, "prepared": None}
+
+        row["status"] = "prepared"
+        return {
+            "case_name": case_name,
+            "row": row,
+            "prepared": {
+                "case_name": case_name,
+                "image": transformed_image,
+                "points": transformed_points,
+            },
+        }
+    except Exception as exc:
+        row["reason"] = str(exc)
+        return {"case_name": case_name, "row": row, "prepared": None}
+
+
+def _write_prepared_case(
+    *,
+    case_name: str,
+    split: str,
+    image: np.ndarray,
+    points: dict[str, np.ndarray],
+    output_dirs: dict[str, Path],
+    mask_multilabel: bool,
+    mask_line_thickness: int,
+    mask_point_radius: int,
+) -> dict[str, str]:
+    image_name = f"{case_name}_0000.png"
+    label_name = f"{case_name}.png"
+    if split == "test":
+        image_path = output_dirs["imagesTs"] / image_name
+        label_path = output_dirs["labelsTs"] / label_name
+    else:
+        image_path = output_dirs["imagesTr"] / image_name
+        label_path = output_dirs["labelsTr"] / label_name
+
+    mask = rasterize_mask(
+        {lead: np.asarray(points.get(lead, np.zeros((0, 2), dtype=np.float32))) for lead in EXPECTED_LEADS},
+        shape=(int(image.shape[0]), int(image.shape[1])),
+        multilabel=mask_multilabel,
+        line_thickness=mask_line_thickness,
+        point_radius=mask_point_radius,
+    )
+    Image.fromarray(np.asarray(image, dtype=np.uint8), mode="L").save(image_path)
+    Image.fromarray(mask, mode="L").save(label_path)
+    return {
+        "case_name": case_name,
+        "prepared_image_path": str(image_path.resolve()),
+        "prepared_label_path": str(label_path.resolve()),
+    }
 
 
 def _resolve_cfg_value(cfg: Any, key: str, default: Any = None) -> Any:
@@ -369,6 +472,9 @@ def run(cfg: Any) -> None:
     split_seed = int(_resolve_cfg_value(pipeline_cfg, "split_seed", 42))
     mask_line_thickness = int(_resolve_cfg_value(pipeline_cfg, "mask_line_thickness", 1))
     mask_point_radius = int(_resolve_cfg_value(pipeline_cfg, "mask_point_radius", 1))
+    mask_multilabel = bool(_resolve_cfg_value(pipeline_cfg, "mask_multilabel", True))
+    transform_workers = _sanitize_worker_count(_resolve_cfg_value(pipeline_cfg, "transform_workers", 1))
+    write_workers = _sanitize_worker_count(_resolve_cfg_value(pipeline_cfg, "write_workers", 1))
     max_cases_raw = _resolve_cfg_value(pipeline_cfg, "max_cases", None)
     max_cases = None if max_cases_raw in (None, "", -1, "-1") else int(max_cases_raw)
     dataset_name = str(_resolve_cfg_value(pipeline_cfg, "dataset_name", DEFAULT_DATASET_NAME))
@@ -404,6 +510,9 @@ def run(cfg: Any) -> None:
             ("Split Seed", split_seed),
             ("Mask Line Thickness", mask_line_thickness),
             ("Mask Point Radius", mask_point_radius),
+            ("Mask Multilabel", mask_multilabel),
+            ("Transform Workers", transform_workers),
+            ("Write Workers", write_workers),
             ("Target Metadata CSV", target_metadata_csv or "disabled"),
             ("Image Count", source_summary["image_count"]),
             ("Selected Cases", len(image_files)),
@@ -424,6 +533,9 @@ def run(cfg: Any) -> None:
             "split_seed": split_seed,
             "mask_line_thickness": mask_line_thickness,
             "mask_point_radius": mask_point_radius,
+            "mask_multilabel": mask_multilabel,
+            "transform_workers": transform_workers,
+            "write_workers": write_workers,
             "target_metadata_csv": str(target_metadata_csv) if target_metadata_csv is not None else None,
         },
     )
@@ -434,6 +546,7 @@ def run(cfg: Any) -> None:
         output_dirs = _prepare_output_dirs(dataset_output_dir)
         manifest_rows: list[dict[str, Any]] = []
         prepared_cases: list[dict[str, Any]] = []
+        manifest_by_case: dict[str, dict[str, Any]] = {}
         stage_started = time.time()
         last_progress_log_at = 0.0
         last_progress_logged_completed = 0
@@ -490,68 +603,64 @@ def run(cfg: Any) -> None:
             tracker.update_stage("prepare_dataset", detail=detail, message=message)
 
         total = len(image_files)
-        for index, image_path in enumerate(image_files, start=1):
+        prepared_inputs: list[tuple[Path, Path]] = []
+        completed_source_cases = 0
+        for image_path in image_files:
             case_name = _case_name_for_image(image_path)
             points_csv = _find_points_csv(case_name, points_dir, fallback_prefix_match=fallback_prefix_match)
-            row: dict[str, Any] = {
-                "case_name": case_name,
-                "source_image_path": str(image_path.resolve()),
-                "source_points_path": str(points_csv.resolve()) if points_csv is not None else "",
-                "status": "skipped",
-                "reason": "",
-                "split": "",
-                "lead_count": 0,
-                "transformed_rows": 0,
-                "image_height": 0,
-                "image_width": 0,
-            }
+            row = _build_case_row(case_name, image_path, points_csv)
+            manifest_by_case[case_name] = row
             if points_csv is None:
                 row["reason"] = "no_matching_points_csv"
                 manifest_rows.append(row)
+                completed_source_cases += 1
+                log_progress(
+                    phase="transform_cases",
+                    completed=completed_source_cases,
+                    total_cases=total,
+                    current_case=case_name,
+                )
                 continue
+            prepared_inputs.append((image_path, points_csv))
 
-            try:
-                transformed = recompute_transformed_case(image_path, points_csv, config=transform_config)
-                transformed_points = transformed["final_prethreshold_points"]
-                transformed_df = translated_points_to_df(transformed_points)
-                transformed_image = np.asarray(transformed["final_prethreshold_img"], dtype=np.uint8)
-                if transformed_df.empty:
-                    raise RuntimeError("Transformed points are empty after rotate/crop/trim")
-                lead_count = _count_nonempty_leads(transformed_points)
-                row.update(
-                    {
-                        "lead_count": lead_count,
-                        "transformed_rows": int(len(transformed_df)),
-                        "image_height": int(transformed_image.shape[0]),
-                        "image_width": int(transformed_image.shape[1]),
-                        "input_coordinate_space": str(transformed.get("input_coordinate_space", "")),
-                    }
+        if transform_workers == 1:
+            for image_path, points_csv in prepared_inputs:
+                payload = _prepare_case(image_path=image_path, points_csv=points_csv, transform_config=transform_config)
+                row = payload["row"]
+                manifest_rows.append(row)
+                if payload["prepared"] is not None:
+                    prepared_cases.append(payload["prepared"])
+                completed_source_cases += 1
+                log_progress(
+                    phase="transform_cases",
+                    completed=completed_source_cases,
+                    total_cases=total,
+                    current_case=str(payload["case_name"]),
                 )
-                if lead_count != len(EXPECTED_LEADS):
-                    row["reason"] = "expected_12_unique_leads"
+        else:
+            with ThreadPoolExecutor(max_workers=min(transform_workers, max(len(prepared_inputs), 1))) as executor:
+                futures = {
+                    executor.submit(
+                        _prepare_case,
+                        image_path=image_path,
+                        points_csv=points_csv,
+                        transform_config=transform_config,
+                    ): image_path
+                    for image_path, points_csv in prepared_inputs
+                }
+                for future in as_completed(futures):
+                    payload = future.result()
+                    row = payload["row"]
                     manifest_rows.append(row)
-                    continue
-
-                prepared_cases.append(
-                    {
-                        "case_name": case_name,
-                        "image": transformed_image,
-                        "points": transformed_points,
-                        "manifest": row,
-                    }
-                )
-                row["status"] = "prepared"
-                manifest_rows.append(row)
-            except Exception as exc:
-                row["reason"] = str(exc)
-                manifest_rows.append(row)
-
-            log_progress(
-                phase="transform_cases",
-                completed=index,
-                total_cases=total,
-                current_case=case_name,
-            )
+                    if payload["prepared"] is not None:
+                        prepared_cases.append(payload["prepared"])
+                    completed_source_cases += 1
+                    log_progress(
+                        phase="transform_cases",
+                        completed=completed_source_cases,
+                        total_cases=total,
+                        current_case=str(payload["case_name"]),
+                    )
 
         if not prepared_cases:
             reason_counts = pd.DataFrame(manifest_rows)["reason"].fillna("").value_counts().head(5).to_dict()
@@ -569,36 +678,55 @@ def run(cfg: Any) -> None:
         )
         assignments = build_split_assignments([item["case_name"] for item in prepared_cases], seed=split_seed)
         total_prepared = len(prepared_cases)
-        for write_index, item in enumerate(prepared_cases, start=1):
-            case_name = str(item["case_name"])
-            split = assignments[case_name]
-            manifest = item["manifest"]
-            manifest["split"] = split
-            image_name = f"{case_name}_0000.png"
-            label_name = f"{case_name}.png"
-            if split == "test":
-                image_path = output_dirs["imagesTs"] / image_name
-                label_path = output_dirs["labelsTs"] / label_name
-            else:
-                image_path = output_dirs["imagesTr"] / image_name
-                label_path = output_dirs["labelsTr"] / label_name
+        for item in prepared_cases:
+            manifest_by_case[str(item["case_name"])]["split"] = assignments[str(item["case_name"])]
 
-            mask = rasterize_multilabel_mask(
-                {lead: np.asarray(item["points"].get(lead, np.zeros((0, 2), dtype=np.float32))) for lead in EXPECTED_LEADS},
-                shape=(int(item["image"].shape[0]), int(item["image"].shape[1])),
-                line_thickness=mask_line_thickness,
-                point_radius=mask_point_radius,
-            )
-            Image.fromarray(np.asarray(item["image"], dtype=np.uint8), mode="L").save(image_path)
-            Image.fromarray(mask, mode="L").save(label_path)
-            manifest["prepared_image_path"] = str(image_path.resolve())
-            manifest["prepared_label_path"] = str(label_path.resolve())
-            log_progress(
-                phase="write_dataset",
-                completed=write_index,
-                total_cases=total_prepared,
-                current_case=case_name,
-            )
+        if write_workers == 1:
+            for write_index, item in enumerate(prepared_cases, start=1):
+                case_name = str(item["case_name"])
+                result = _write_prepared_case(
+                    case_name=case_name,
+                    split=assignments[case_name],
+                    image=np.asarray(item["image"], dtype=np.uint8),
+                    points=item["points"],
+                    output_dirs=output_dirs,
+                    mask_multilabel=mask_multilabel,
+                    mask_line_thickness=mask_line_thickness,
+                    mask_point_radius=mask_point_radius,
+                )
+                manifest_by_case[case_name].update(result)
+                log_progress(
+                    phase="write_dataset",
+                    completed=write_index,
+                    total_cases=total_prepared,
+                    current_case=case_name,
+                )
+        else:
+            with ThreadPoolExecutor(max_workers=min(write_workers, max(total_prepared, 1))) as executor:
+                futures = {
+                    executor.submit(
+                        _write_prepared_case,
+                        case_name=str(item["case_name"]),
+                        split=assignments[str(item["case_name"])],
+                        image=np.asarray(item["image"], dtype=np.uint8),
+                        points=item["points"],
+                        output_dirs=output_dirs,
+                        mask_multilabel=mask_multilabel,
+                        mask_line_thickness=mask_line_thickness,
+                        mask_point_radius=mask_point_radius,
+                    ): str(item["case_name"])
+                    for item in prepared_cases
+                }
+                for write_index, future in enumerate(as_completed(futures), start=1):
+                    result = future.result()
+                    case_name = str(result["case_name"])
+                    manifest_by_case[case_name].update(result)
+                    log_progress(
+                        phase="write_dataset",
+                        completed=write_index,
+                        total_cases=total_prepared,
+                        current_case=case_name,
+                    )
 
         supervised_manifest_path = None
         target_stats_path = None
@@ -696,10 +824,13 @@ def run(cfg: Any) -> None:
             }
         ]
         splits_path = work_dir / "splits_final.json"
+        dataset_splits_path = dataset_output_dir / "splits_final.json"
         write_json(splits_path, splits_payload)
+        write_json(dataset_splits_path, splits_payload)
         _write_dataset_json(
             dataset_output_dir,
             num_training=sum(1 for split in assignments.values() if split in {"train", "val"}),
+            mask_multilabel=mask_multilabel,
         )
         tracker.update_stage(
             "prepare_dataset",
@@ -721,6 +852,9 @@ def run(cfg: Any) -> None:
             "prepared_count": len(prepared_cases),
             "skipped_count": int(sum(1 for row in manifest_rows if row["status"] != "prepared")),
             "split_counts": split_counts,
+            "mask_multilabel": mask_multilabel,
+            "transform_workers": transform_workers,
+            "write_workers": write_workers,
             "validation": validation,
         }
         if supervised_summary is not None:

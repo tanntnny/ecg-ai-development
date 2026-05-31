@@ -1,34 +1,40 @@
 id: ecg-digitiser-train-single-label-smoke
-description: Smoke-test native Lightning ECG digitiser segmentation training with a single foreground signal label.
-engine: lightning
+description: Smoke-test nnU-Net fine-tuning on extracted-ecg-v2 single-label masks using PTB-XL single-label pretrained weights.
+engine: external_ecg_digitiser
 runtime:
   deterministic: false
 data:
   name: ecg_digitiser
-  batch_size: 128
-  num_workers: 16
   params:
-    dataset_root: outputs/ecg-digitiser-prepare-single-label-smoke/Dataset500_Signals
-    image_size: [256, 256]
-    pin_memory: true
+    dataset_root: outputs/ecg-digitiser-prepare-single-label-smoke/Dataset503_ExtractedECGV2SingleLabelSmoke
 model:
   name: ecg_digitiser
-  params:
-    num_classes: 2
-    encoder_channels: [16, 32, 64, 96]
 download:
   enabled: false
 prepare:
   enabled: false
 train:
   enabled: true
-  trainer:
-    max_epochs: 1
-    accelerator: gpu
-    devices: 1
-    precision: bf16-mixed
-    strategy:
-      name: auto
+  name: ecg_digitiser_train
+  params:
+    repo_dir: external/ECG-Digitiser
+    dataset_root: outputs/ecg-digitiser-prepare-single-label-smoke/Dataset503_ExtractedECGV2SingleLabelSmoke
+    dataset_name: Dataset503_ExtractedECGV2SingleLabelSmoke
+    dataset_id: 503
+    model_dir: outputs/ecg-digitiser-train-single-label-smoke/model
+    configuration: 2d
+    fold: 0
+    trainer_name: nnUNetTrainer_5epochs
+    plans_name: nnUNetPlans
+    verify_dataset_integrity: true
+    plan_and_preprocess: true
+    clean: false
+    fingerprint_processes: 8
+    preprocess_processes: 8
+    da_processes: 8
+    device: cuda
+    num_gpus: 1
+    pretrained_weights: outputs/ecg-digitiser-pretrain-single-label-smoke/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer_5epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth
 eval:
   enabled: false
   checkpoint: best
@@ -38,6 +44,7 @@ inference:
   checkpoint: best
 slurm:
   enabled: true
+  account: null
   partition: gpu
   qos: null
   time: 08:00:00
@@ -45,6 +52,8 @@ slurm:
   ntasks_per_node: 1
   gpus_per_node: 1
   cpus_per_task: 32
+  mem: 64G
+  constraint: a100
   output: logs/%x-%j.out
   error: logs/%x-%j.err
   use_srun: false

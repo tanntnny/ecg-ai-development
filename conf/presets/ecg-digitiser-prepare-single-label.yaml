@@ -1,56 +1,30 @@
 id: ecg-digitiser-prepare-single-label
-description: Prepare synthetic ECG-Digitiser dataset artifacts with all 12 leads merged into one signal label.
+description: Prepare extracted-ecg-v2 single-label nnU-Net artifacts with all 12 leads merged into one signal label.
 engine: lightning
 data:
   name: ecg_digitiser
+  params:
+    dataset_root: outputs/ecg-digitiser-prepare-single-label/Dataset502_ExtractedECGV2SingleLabel
 model:
   name: ecg_digitiser
 download:
   enabled: false
 prepare:
   enabled: true
-  name: prepare_ecg_digitiser_data
+  name: prepare_ecg_digitiser_finetune_v2
   params:
-    source_manifest: outputs/ecg-digitiser-data/source_manifest.json
-    repo_dir: external/ECG-Digitiser
+    source_image_dir: data/extracted-ecg-v2/raw/images
+    source_points_dir: data/extracted-ecg-v2/raw/csv
+    extract_preset_path: conf/presets/ecg-extracted-alpha-v1.yaml
+    dataset_output_dir: outputs/ecg-digitiser-prepare-single-label/Dataset502_ExtractedECGV2SingleLabel
     work_dir: outputs/ecg-digitiser-prepare-single-label
-    prepared_records_dir: outputs/ecg-digitiser-prepare-single-label/records500_prepared
-    generated_images_dir: outputs/ecg-digitiser-prepare-single-label/records500_prepared_w_images
-    dataset_output_dir: outputs/ecg-digitiser-prepare-single-label/Dataset500_Signals
-    generator_python: python
-    resample_factor: 3
-    plotted_pixels_key: dense_plotted_pixels
-    no_split: false
-    generator_parallel: true
-    generator_workers: 48
-    densify_workers: 48
-    nnunet_workers: 48
-    generator:
-      args:
-      - --print_header
-      - --store_config
-      - '2'
-      - --mask_unplotted_samples
-      - --lead_name_bbox
-      - --lead_bbox
-      - --random_print_header
-      - '0.7'
-      - --calibration_pulse
-      - '0.6'
-      - -rot
-      - '5'
-      - --num_images_per_ecg
-      - '1'
-      - --random_bw
-      - '0.1'
-    dataset:
-      move: false
-      mask: true
-      mask_multilabel: false
-      rgba_to_rgb: true
-      rgb_to_gray: true
-      gray_to_rgb: false
-      rotate_image: true
+    dataset_id: 502
+    dataset_name: Dataset502_ExtractedECGV2SingleLabel
+    split_seed: 42
+    fallback_prefix_match: true
+    mask_multilabel: false
+    transform_workers: 24
+    write_workers: 24
 train:
   enabled: false
   trainer:
@@ -69,6 +43,7 @@ inference:
   checkpoint: best
 slurm:
   enabled: true
+  account: null
   partition: null
   qos: null
   time: 08:00:00
@@ -76,5 +51,8 @@ slurm:
   ntasks_per_node: 1
   gpus_per_node: null
   cpus_per_task: 64
+  mem: 64G
+  constraint: null
   output: logs/%x-%j.out
   error: logs/%x-%j.err
+  use_srun: false
