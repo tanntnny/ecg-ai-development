@@ -21,7 +21,7 @@ INFERENCE_STAGES = {
 
 
 def train(cfg: PresetConfig) -> None:
-    _run_named(cfg.train.name, cfg.train.params, cfg, TRAIN_STAGES)
+    _run_train_named(cfg.train.name, cfg, TRAIN_STAGES)
 
 
 def evaluate(cfg: PresetConfig) -> None:
@@ -48,6 +48,23 @@ def _run_named(
     module_name, function_name = registry[name]
     runner = getattr(importlib.import_module(module_name), function_name)
     runner(_with_preset_name(params, cfg), preset_path=_preset_path(cfg))
+
+
+def _run_train_named(
+    name: str | None,
+    cfg: PresetConfig,
+    registry: dict[str, tuple[str, str]],
+) -> None:
+    if not name:
+        raise ValueError("Enabled external ECG-Digitiser train stages must set `name`.")
+    if name not in registry:
+        raise ValueError(f"Unsupported external ECG-Digitiser train stage: {name}")
+
+    import importlib
+
+    module_name, function_name = registry[name]
+    runner = getattr(importlib.import_module(module_name), function_name)
+    runner(cfg)
 
 
 def _with_preset_name(params: dict[str, Any], cfg: PresetConfig) -> dict[str, Any]:

@@ -14,7 +14,7 @@ from rich.table import Table
 rootutils.setup_root(__file__, indicator=".project-root", pythonpath=True)
 
 from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, run_command, shell_join, write_json
-from src.utils.configs import load_config
+from src.utils.configs import PresetConfig
 from src.utils.logging import build_check_table, print_kv
 
 
@@ -229,14 +229,15 @@ def _assert_preflight(preflight_df: pd.DataFrame) -> None:
         )
 
 
-def run(params: dict[str, Any], *, preset_path: str | Path) -> None:
+def run(cfg: PresetConfig) -> None:
     console = Console()
-    full_cfg = load_config(preset_path)
     project_root = _resolve_project_root()
-    runtime_output_dir = Path(full_cfg.runtime.output_dir).resolve()
+    runtime_output_dir = Path(cfg.runtime.output_dir).resolve()
     runtime_output_dir.mkdir(parents=True, exist_ok=True)
 
-    dataset_root = normalize_path(params.get("dataset_root") or full_cfg.data.params.get("dataset_root"), project_root)
+    params = dict(cfg.train.params)
+
+    dataset_root = normalize_path(params.get("dataset_root") or cfg.data.params.get("dataset_root"), project_root)
     repo_dir = normalize_path(params.get("repo_dir", "external/ECG-Digitiser"), project_root)
     if dataset_root is None or repo_dir is None:
         raise RuntimeError("dataset_root and repo_dir are required for nnU-Net training.")
@@ -267,7 +268,7 @@ def run(params: dict[str, Any], *, preset_path: str | Path) -> None:
     _table(
         console,
         [
-            ("Preset", full_cfg.id),
+            ("Preset", cfg.id),
             ("Dataset Root", dataset_root),
             ("Dataset Name", dataset_name),
             ("Dataset ID", dataset_id),
