@@ -34,7 +34,7 @@ train:
     da_processes: 16
     device: cuda
     num_gpus: 1
-    pretrained_weights: outputs/ecg-digitiser-pretrain-single-label/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer_20epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth
+    pretrained_weights: outputs/ecg-digitiser-train-tiny/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer__nnUNetPlans__2d/fold_0/checkpoint_final.pth
 eval:
   enabled: false
   checkpoint: best
