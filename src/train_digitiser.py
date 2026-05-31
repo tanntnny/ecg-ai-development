@@ -55,6 +55,34 @@ def _resolve_model_checkpoint(model_root: Path, dataset_name: str, trainer_name:
     )
 
 
+def _existing_ancestor(path: Path) -> Path | None:
+    for candidate in [path, *path.parents]:
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _resolve_pretrained_weights(pretrained_weights: Path | None) -> tuple[Path | None, str | None]:
+    if pretrained_weights is None:
+        return None, None
+    if pretrained_weights.is_file():
+        return pretrained_weights, None
+
+    search_root = _existing_ancestor(pretrained_weights.parent)
+    if search_root is None or not search_root.is_dir():
+        return pretrained_weights, "configured path does not exist and no existing parent directory was found"
+
+    matches = sorted(search_root.rglob(pretrained_weights.name))
+    if len(matches) == 1:
+        return matches[0], f"auto-resolved from missing configured path via search under {search_root}"
+    if len(matches) > 1:
+        return (
+            pretrained_weights,
+            f"configured path is missing and {len(matches)} candidate checkpoints were found under {search_root}; update the preset to the exact file",
+        )
+    return pretrained_weights, f"configured path is missing and no matching checkpoint was found under {search_root}"
+
+
 def _build_python_entry_command(cli_name: str, module_name: str, function_name: str) -> list[str]:
     cli_path = shutil.which(cli_name)
     if cli_path is not None:
@@ -263,6 +291,7 @@ def run(cfg: PresetConfig) -> None:
     preprocess_processes = max(1, int(params.get("preprocess_processes", 8)))
     da_processes = max(1, int(params.get("da_processes", 8)))
     pretrained_weights = normalize_path(params.get("pretrained_weights"), project_root)
+    pretrained_weights, pretrained_weights_note = _resolve_pretrained_weights(pretrained_weights)
     vendored_nnunet_root = repo_dir / "nnUNet"
 
     _table(
@@ -283,6 +312,7 @@ def run(cfg: PresetConfig) -> None:
             ("Preprocess Processes", preprocess_processes),
             ("DA Processes", da_processes),
             ("Pretrained Weights", pretrained_weights or "disabled"),
+            ("Pretrained Weights Note", pretrained_weights_note or "configured path used"),
         ],
     )
 
