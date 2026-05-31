@@ -76,9 +76,12 @@ def _resolve_pretrained_weights(pretrained_weights: Path | None) -> tuple[Path |
     if len(matches) == 1:
         return matches[0], f"auto-resolved from missing configured path via search under {search_root}"
     if len(matches) > 1:
+        preview = ", ".join(str(path) for path in matches[:3])
+        if len(matches) > 3:
+            preview = f"{preview}, ..."
         return (
             pretrained_weights,
-            f"configured path is missing and {len(matches)} candidate checkpoints were found under {search_root}; update the preset to the exact file",
+            f"configured path is missing and {len(matches)} candidate checkpoints were found under {search_root}; examples: {preview}",
         )
     return pretrained_weights, f"configured path is missing and no matching checkpoint was found under {search_root}"
 
@@ -224,6 +227,7 @@ def _preflight_table(
     results_root: Path,
     vendored_nnunet_root: Path,
     pretrained_weights: Path | None,
+    pretrained_weights_note: str | None = None,
 ) -> pd.DataFrame:
     rows = [
         {"check": "dataset_root_exists", "ok": dataset_root.is_dir(), "value": str(dataset_root), "detail": ""},
@@ -242,7 +246,11 @@ def _preflight_table(
                 "check": "pretrained_weights_exists",
                 "ok": pretrained_weights.is_file(),
                 "value": str(pretrained_weights),
-                "detail": "Expected nnU-Net PTB-XL checkpoint used for initialization.",
+                "detail": (
+                    "Expected nnU-Net PTB-XL checkpoint used for initialization."
+                    if pretrained_weights_note is None
+                    else f"Expected nnU-Net PTB-XL checkpoint used for initialization. Resolver note: {pretrained_weights_note}"
+                ),
             }
         )
     return pd.DataFrame(rows)
@@ -349,6 +357,7 @@ def run(cfg: PresetConfig) -> None:
         results_root=results_root,
         vendored_nnunet_root=vendored_nnunet_root,
         pretrained_weights=pretrained_weights,
+        pretrained_weights_note=pretrained_weights_note,
     )
     console.print(build_check_table("nnU-Net Train Preflight", preflight_df.to_dict("records")))
     tracker.run_stage("preflight", lambda: preflight_df.to_dict("records"))
