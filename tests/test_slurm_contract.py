@@ -70,6 +70,29 @@ def test_sbatch_command_supports_dependency_override() -> None:
     assert "--dependency=afterok:12345" in command
 
 
+def test_sbatch_command_applies_stage_specific_slurm_overrides() -> None:
+    cfg = load_config(ROOT / "conf/presets/ecg-digitiser-train-smoke.yaml")
+    cfg.slurm.partition = "gpu"
+    cfg.slurm.gpus_per_node = 1
+    cfg.slurm.cpus_per_task = 8
+    cfg.slurm.mem = "32G"
+    cfg.slurm.stages = {
+        "prepare": {
+            "partition": "compute",
+            "gpus_per_node": None,
+            "cpus_per_task": 64,
+            "mem": "64G",
+        }
+    }
+
+    command = build_sbatch_command(cfg, "prepare", "conf/presets/ecg-digitiser-train-smoke.yaml")
+
+    assert "--partition=compute" in command
+    assert "--cpus-per-task=64" in command
+    assert "--mem=64G" in command
+    assert "--gpus-per-node=1" not in command
+
+
 def test_submit_sbatch_sanitizes_inherited_slurm_env(monkeypatch, tmp_path: Path) -> None:
     cfg = load_config(ROOT / "conf/presets/ecg-digitiser-train-smoke.yaml")
     cfg.runtime.project_root = str(tmp_path)

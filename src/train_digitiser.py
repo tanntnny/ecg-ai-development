@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -82,8 +83,56 @@ def _resolve_pretrained_weights(pretrained_weights: Path | None) -> tuple[Path |
         return (
             pretrained_weights,
             f"configured path is missing and {len(matches)} candidate checkpoints were found under {search_root}; examples: {preview}",
-        )
+    )
     return pretrained_weights, f"configured path is missing and no matching checkpoint was found under {search_root}"
+
+
+def _load_json_file(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _dataset_label_count(dataset_root: Path) -> int | None:
+    dataset_json = _load_json_file(dataset_root / "dataset.json")
+    if not isinstance(dataset_json, dict):
+        return None
+    labels = dataset_json.get("labels")
+    if not isinstance(labels, dict) or not labels:
+        return None
+    return len(labels)
+
+
+def _torch_load_checkpoint(path: Path) -> dict[str, Any]:
+    import torch
+
+    try:
+        return torch.load(path, map_location="cpu", weights_only=False)
+    except TypeError:
+        return torch.load(path, map_location="cpu")
+
+
+def _pretrained_segmentation_head_label_count(pretrained_weights: Path) -> tuple[int | None, str | None]:
+    checkpoint = _torch_load_checkpoint(pretrained_weights)
+    state_dict = checkpoint.get("network_weights")
+    if not isinstance(state_dict, dict):
+        return None, "checkpoint does not contain a network_weights state_dict"
+
+    class_counts: set[int] = set()
+    for key, value in state_dict.items():
+        if ".seg_layers." not in key:
+            continue
+        shape = getattr(value, "shape", None)
+        if shape is None or len(shape) == 0:
+            continue
+        class_counts.add(int(shape[0]))
+
+    if not class_counts:
+        return None, "checkpoint does not expose nnU-Net segmentation head tensors"
+    if len(class_counts) != 1:
+        counts = ", ".join(str(count) for count in sorted(class_counts))
+        return None, f"checkpoint segmentation heads expose inconsistent class counts: {counts}"
+    return next(iter(class_counts)), None
 
 
 def _build_python_entry_command(cli_name: str, module_name: str, function_name: str) -> list[str]:
@@ -222,19 +271,31 @@ def _preflight_table(
     *,
     dataset_root: Path,
     dataset_name: str,
+    fold: str,
     raw_root: Path,
     preprocessed_root: Path,
     results_root: Path,
     vendored_nnunet_root: Path,
     pretrained_weights: Path | None,
     pretrained_weights_note: str | None = None,
+    require_matching_pretrained_seg_heads: bool = False,
 ) -> pd.DataFrame:
+    requires_stable_split = str(fold) != "all"
     rows = [
         {"check": "dataset_root_exists", "ok": dataset_root.is_dir(), "value": str(dataset_root), "detail": ""},
         {"check": "dataset_json_exists", "ok": (dataset_root / "dataset.json").is_file(), "value": str(dataset_root / "dataset.json"), "detail": ""},
         {"check": "imagesTr_exists", "ok": (dataset_root / "imagesTr").is_dir(), "value": str(dataset_root / "imagesTr"), "detail": ""},
         {"check": "labelsTr_exists", "ok": (dataset_root / "labelsTr").is_dir(), "value": str(dataset_root / "labelsTr"), "detail": ""},
-        {"check": "splits_final_exists", "ok": (dataset_root / "splits_final.json").is_file(), "value": str(dataset_root / "splits_final.json"), "detail": "Needed for a stable train/val fold when fine-tuning extracted-ecg-v2."},
+        {
+            "check": "splits_final_exists",
+            "ok": (dataset_root / "splits_final.json").is_file() if requires_stable_split else True,
+            "value": str(dataset_root / "splits_final.json"),
+            "detail": (
+                "Needed for a stable train/val fold when fine-tuning extracted-ecg-v2."
+                if requires_stable_split
+                else "Optional for fold=all pretraining; nnU-Net can train on the full dataset without an explicit split file."
+            ),
+        },
         {"check": "vendored_nnunet_exists", "ok": vendored_nnunet_root.is_dir(), "value": str(vendored_nnunet_root), "detail": ""},
         {"check": "nnunet_raw_parent", "ok": raw_root.parent.exists() or raw_root.exists(), "value": str(raw_root), "detail": f"Dataset will be exposed as {raw_root / dataset_name}"},
         {"check": "nnunet_preprocessed_dir", "ok": True, "value": str(preprocessed_root), "detail": "Will be created if missing."},
@@ -251,6 +312,28 @@ def _preflight_table(
                     if pretrained_weights_note is None
                     else f"Expected nnU-Net PTB-XL checkpoint used for initialization. Resolver note: {pretrained_weights_note}"
                 ),
+            }
+        )
+        dataset_labels = _dataset_label_count(dataset_root)
+        checkpoint_labels, checkpoint_note = _pretrained_segmentation_head_label_count(pretrained_weights)
+        labels_match = dataset_labels is not None and checkpoint_labels is not None and dataset_labels == checkpoint_labels
+        if checkpoint_note is not None:
+            detail = f"Unable to validate checkpoint segmentation heads: {checkpoint_note}"
+        elif dataset_labels is None:
+            detail = "Unable to validate checkpoint segmentation heads because dataset.json labels could not be parsed."
+        else:
+            detail = f"dataset.json labels={dataset_labels}; checkpoint segmentation head classes={checkpoint_labels}"
+        if not labels_match and checkpoint_note is None and dataset_labels is not None:
+            if require_matching_pretrained_seg_heads:
+                detail += " Required a matching label-space checkpoint for this preset."
+            else:
+                detail += " Proceeding because require_matching_pretrained_seg_heads is disabled."
+        rows.append(
+            {
+                "check": "pretrained_seg_head_classes_match",
+                "ok": labels_match if require_matching_pretrained_seg_heads else checkpoint_note is None,
+                "value": str(pretrained_weights),
+                "detail": detail,
             }
         )
     return pd.DataFrame(rows)
@@ -300,6 +383,7 @@ def run(cfg: PresetConfig) -> None:
     da_processes = max(1, int(params.get("da_processes", 8)))
     pretrained_weights = normalize_path(params.get("pretrained_weights"), project_root)
     pretrained_weights, pretrained_weights_note = _resolve_pretrained_weights(pretrained_weights)
+    require_matching_pretrained_seg_heads = bool(params.get("require_matching_pretrained_seg_heads", False))
     vendored_nnunet_root = repo_dir / "nnUNet"
 
     _table(
@@ -321,6 +405,7 @@ def run(cfg: PresetConfig) -> None:
             ("DA Processes", da_processes),
             ("Pretrained Weights", pretrained_weights or "disabled"),
             ("Pretrained Weights Note", pretrained_weights_note or "configured path used"),
+            ("Require Matching Pretrained Seg Heads", require_matching_pretrained_seg_heads),
         ],
     )
 
@@ -342,6 +427,7 @@ def run(cfg: PresetConfig) -> None:
             "preprocess_processes": preprocess_processes,
             "da_processes": da_processes,
             "pretrained_weights": str(pretrained_weights) if pretrained_weights is not None else None,
+            "require_matching_pretrained_seg_heads": require_matching_pretrained_seg_heads,
         },
     )
 
@@ -352,12 +438,14 @@ def run(cfg: PresetConfig) -> None:
     preflight_df = _preflight_table(
         dataset_root=dataset_root,
         dataset_name=dataset_name,
+        fold=fold,
         raw_root=raw_root,
         preprocessed_root=preprocessed_root,
         results_root=results_root,
         vendored_nnunet_root=vendored_nnunet_root,
         pretrained_weights=pretrained_weights,
         pretrained_weights_note=pretrained_weights_note,
+        require_matching_pretrained_seg_heads=require_matching_pretrained_seg_heads,
     )
     console.print(build_check_table("nnU-Net Train Preflight", preflight_df.to_dict("records")))
     tracker.run_stage("preflight", lambda: preflight_df.to_dict("records"))

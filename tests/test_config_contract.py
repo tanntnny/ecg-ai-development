@@ -47,11 +47,20 @@ def test_extract_prepare_preset_uses_single_entry_workflow() -> None:
 
 
 def test_no_ecg_preset_uses_removed_external_engine_or_sequence() -> None:
+    external_engine_presets = {
+        "ecg-digitiser-infer-batch",
+        "ecg-digitiser-infer-batch-smoke",
+        "ecg-digitiser-pretrain-single-label",
+        "ecg-digitiser-pretrain-single-label-smoke",
+        "ecg-digitiser-train-single-label",
+        "ecg-digitiser-train-single-label-smoke",
+    }
     for preset_path in sorted((ROOT / "conf/presets").glob("ecg-*.yaml")):
         cfg = load_config(preset_path)
-        if cfg.id in {"ecg-digitiser-infer-batch", "ecg-digitiser-infer-batch-smoke"}:
+        if cfg.id in external_engine_presets:
             assert cfg.engine == "external_ecg_digitiser"
-            assert cfg.inference.name == "ecg_digitiser_batch"
+            if cfg.id in {"ecg-digitiser-infer-batch", "ecg-digitiser-infer-batch-smoke"}:
+                assert cfg.inference.name == "ecg_digitiser_batch"
             continue
         assert cfg.engine == "lightning"
         assert cfg.prepare.name != "pipeline_sequence"
@@ -143,6 +152,47 @@ def test_risk_train_preset_wires_supervised_manifest_and_stats() -> None:
     assert cfg.model.params["segmentation_dice_weight"] == pytest.approx(0.5)
     assert cfg.model.params["backbone_freeze_epochs"] == 5
     assert cfg.model.params["backbone_lr_scale"] == pytest.approx(0.1)
+
+
+def test_single_label_finetune_preset_uses_single_label_pretraining_checkpoint() -> None:
+    cfg = load_config(ROOT / "conf/presets/ecg-digitiser-train-single-label.yaml")
+
+    assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.train.params["num_gpus"] == 2
+    assert cfg.train.params["da_processes"] == 32
+    assert cfg.slurm.gpus_per_node == 2
+    assert cfg.train.params["pretrained_weights"] == (
+        "outputs/ecg-digitiser-pretrain-single-label/model/nnUNet_results/"
+        "Dataset500_Signals/nnUNetTrainer_20epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth"
+    )
+    assert cfg.train.params["require_matching_pretrained_seg_heads"] is True
+
+
+def test_single_label_finetune_smoke_preset_requires_matching_pretrained_seg_heads() -> None:
+    cfg = load_config(ROOT / "conf/presets/ecg-digitiser-train-single-label-smoke.yaml")
+
+    assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.train.params["pretrained_weights"] == (
+        "outputs/ecg-digitiser-pretrain-single-label-smoke/model/nnUNet_results/"
+        "Dataset500_Signals/nnUNetTrainer_5epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth"
+    )
+    assert cfg.train.params["require_matching_pretrained_seg_heads"] is True
+
+
+def test_single_label_pretrain_preset_uses_stage_specific_fast_slurm_profile() -> None:
+    cfg = load_config(ROOT / "conf/presets/ecg-digitiser-pretrain-single-label.yaml")
+
+    assert cfg.engine == "external_ecg_digitiser"
+    assert cfg.prepare.params["generator_workers"] == 48
+    assert cfg.prepare.params["densify_workers"] == 48
+    assert cfg.prepare.params["nnunet_workers"] == 48
+    assert cfg.train.params["fingerprint_processes"] == 48
+    assert cfg.train.params["preprocess_processes"] == 48
+    assert cfg.train.params["da_processes"] == 32
+    assert cfg.train.params["num_gpus"] == 2
+    assert cfg.slurm.stages["prepare"]["partition"] == "compute"
+    assert cfg.slurm.stages["prepare"]["gpus_per_node"] is None
+    assert cfg.slurm.stages["train"]["gpus_per_node"] == 2
 
 
 def test_task_field_is_rejected(tmp_path: Path) -> None:

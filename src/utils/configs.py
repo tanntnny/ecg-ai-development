@@ -138,6 +138,7 @@ class SlurmConfig:
     output: str = "logs/%x-%j.out"
     error: str = "logs/%x-%j.err"
     use_srun: bool = False
+    stages: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass

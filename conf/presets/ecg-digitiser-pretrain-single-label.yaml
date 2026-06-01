@@ -26,9 +26,9 @@ prepare:
     plotted_pixels_key: dense_plotted_pixels
     no_split: false
     generator_parallel: true
-    generator_workers: 24
-    densify_workers: 24
-    nnunet_workers: 24
+    generator_workers: 48
+    densify_workers: 48
+    nnunet_workers: 48
     generator:
       args:
       - --print_header
@@ -71,11 +71,11 @@ train:
     verify_dataset_integrity: true
     plan_and_preprocess: true
     clean: false
-    fingerprint_processes: 24
-    preprocess_processes: 24
-    da_processes: 16
+    fingerprint_processes: 48
+    preprocess_processes: 48
+    da_processes: 32
     device: cuda
-    num_gpus: 1
+    num_gpus: 2
 eval:
   enabled: false
   checkpoint: best
@@ -91,10 +91,20 @@ slurm:
   time: 08:00:00
   nodes: 1
   ntasks_per_node: 1
-  gpus_per_node: 1
-  cpus_per_task: 32
-  mem: 64G
-  constraint: a100
+  gpus_per_node: 2
+  cpus_per_task: 64
+  constraint: null
   output: logs/%x-%j.out
   error: logs/%x-%j.err
   use_srun: false
+  stages:
+    prepare:
+      partition: compute
+      gpus_per_node: null
+      cpus_per_task: 64
+    train:
+      partition: gpu
+      nodes: 1
+      ntasks_per_node: 1
+      gpus_per_node: 2
+      cpus_per_task: 64

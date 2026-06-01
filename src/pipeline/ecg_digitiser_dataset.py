@@ -550,10 +550,51 @@ def _create_mask_from_json(
     rgb: bool,
     multilabel: bool,
     plotted_pixels_key: str,
+    dense_resample_factor: int | None = None,
 ) -> None:
     data = json.loads(json_path.read_text(encoding="utf-8"))
     keys_to_use = ["leads_augmented", "leads"] if "leads_augmented" in data else ["leads"]
     mask_paths = [mask_path.with_name(mask_path.stem + "_augmented.png"), mask_path] if "leads_augmented" in data else [mask_path]
+
+    def paint_points(mask: np.ndarray, points: np.ndarray, value: int) -> None:
+        if points.size == 0:
+            return
+        rows = np.rint(points[:, 0]).astype(int)
+        cols = np.rint(points[:, 1]).astype(int)
+        valid = (rows >= 0) & (rows < mask.shape[0]) & (cols >= 0) & (cols < mask.shape[1])
+        if np.any(valid):
+            mask[rows[valid], cols[valid]] = value
+
+    def paint_lead(mask: np.ndarray, lead: dict[str, Any], value: int) -> None:
+        dense_points = np.asarray(lead.get(plotted_pixels_key, []), dtype=float)
+        if dense_points.size > 0:
+            paint_points(mask, dense_points, value)
+            return
+
+        base_points = np.asarray(lead.get("plotted_pixels", []), dtype=float)
+        if base_points.size == 0:
+            return
+        if base_points.ndim == 1:
+            base_points = base_points.reshape(-1, 2)
+
+        should_interpolate = (
+            plotted_pixels_key == "dense_plotted_pixels"
+            and dense_resample_factor is not None
+            and dense_resample_factor > 1
+            and len(base_points) >= 2
+        )
+        if not should_interpolate:
+            paint_points(mask, base_points, value)
+            return
+
+        for index in range(len(base_points) - 1):
+            segment = np.column_stack(
+                [
+                    np.linspace(base_points[index, 0], base_points[index + 1, 0], dense_resample_factor),
+                    np.linspace(base_points[index, 1], base_points[index + 1, 1], dense_resample_factor),
+                ]
+            )
+            paint_points(mask, segment, value)
 
     for key, target_path in zip(keys_to_use, mask_paths):
         leads = list(data.get(key, []))
@@ -572,18 +613,13 @@ def _create_mask_from_json(
                 or int(lead["end_sample"]) - int(lead["start_sample"]) == max_full_lead_length
             ]
 
-        plotted_pixels: dict[tuple[int, int], int] = {}
+        mask = np.zeros((int(data["height"]), int(data["width"])), dtype=np.uint8)
         for lead in leads:
             lead_name = str(lead["lead_name"])
-            for point in lead.get(plotted_pixels_key, []):
-                row, col = int(point[0]), int(point[1])
-                if row >= data["height"] or col >= data["width"]:
-                    continue
-                plotted_pixels[(row, col)] = LEAD_LABEL_MAPPING[lead_name] if multilabel else 1
-
-        mask = np.zeros((int(data["height"]), int(data["width"])), dtype=np.uint8)
-        for (row, col), value in plotted_pixels.items():
-            mask[row, col] = value
+            if multilabel and lead_name not in LEAD_LABEL_MAPPING:
+                continue
+            value = LEAD_LABEL_MAPPING[lead_name] if multilabel else 1
+            paint_lead(mask, lead, value)
         if rgb:
             mask = np.stack([mask] * 3, axis=-1)
         target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -597,6 +633,7 @@ def _create_mask_task(
     rgb: bool,
     multilabel: bool,
     plotted_pixels_key: str,
+    dense_resample_factor: int | None = None,
 ) -> str:
     _create_mask_from_json(
         json_path=json_path,
@@ -604,6 +641,7 @@ def _create_mask_task(
         rgb=rgb,
         multilabel=multilabel,
         plotted_pixels_key=plotted_pixels_key,
+        dense_resample_factor=dense_resample_factor,
     )
     return json_path.name
 
@@ -694,6 +732,7 @@ def create_nnunet_dataset(
     gray_to_rgb: bool,
     rotate_image: bool,
     plotted_pixels_key: str,
+    dense_resample_factor: int | None = None,
     no_split: bool,
     num_workers: int | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
@@ -804,6 +843,7 @@ def create_nnunet_dataset(
                         rgb=gray_to_rgb,
                         multilabel=mask_multilabel,
                         plotted_pixels_key=plotted_pixels_key,
+                        dense_resample_factor=dense_resample_factor,
                     )
                     _report_progress(
                         progress_callback,
@@ -823,6 +863,7 @@ def create_nnunet_dataset(
                         "rgb": gray_to_rgb,
                         "multilabel": mask_multilabel,
                         "plotted_pixels_key": plotted_pixels_key,
+                        "dense_resample_factor": dense_resample_factor,
                     },
                     progress_callback=progress_callback,
                     stage="create_nnunet_dataset.mask",
@@ -857,5 +898,6 @@ def create_nnunet_dataset(
         "mask_multilabel": mask_multilabel,
         "num_workers": resolved_workers,
         "rgb_to_gray": rgb_to_gray,
+        "dense_resample_factor": dense_resample_factor,
         "validation": validation_summary,
     }

@@ -35,6 +35,7 @@ train:
     device: cuda
     num_gpus: 1
     pretrained_weights: outputs/ecg-digitiser-pretrain-single-label-smoke/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer_5epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth
+    require_matching_pretrained_seg_heads: true
 eval:
   enabled: false
   checkpoint: best
@@ -52,8 +53,7 @@ slurm:
   ntasks_per_node: 1
   gpus_per_node: 1
   cpus_per_task: 32
-  mem: 64G
-  constraint: a100
+  constraint: null
   output: logs/%x-%j.out
   error: logs/%x-%j.err
   use_srun: false

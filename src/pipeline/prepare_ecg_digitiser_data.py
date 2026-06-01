@@ -261,6 +261,14 @@ def run(cfg: Any) -> None:
     generator_python = str(getattr(pipeline_cfg, "generator_python", default_python()))
     resample_factor = int(getattr(pipeline_cfg, "resample_factor", 3))
     plotted_pixels_key = str(getattr(pipeline_cfg, "plotted_pixels_key", "dense_plotted_pixels"))
+    persist_dense_default = plotted_pixels_key != "dense_plotted_pixels"
+    persist_dense_plotted_pixels = coerce_bool(
+        os.environ.get(
+            "ECG_DIGITISER_PERSIST_DENSE_PLOTTED_PIXELS",
+            getattr(pipeline_cfg, "persist_dense_plotted_pixels", None),
+        ),
+        default=persist_dense_default,
+    )
     no_split = bool(getattr(pipeline_cfg, "no_split", False))
     raw_max_records = getattr(pipeline_cfg, "max_records", None)
     max_records = int(raw_max_records) if raw_max_records not in (None, "") else None
@@ -314,6 +322,7 @@ def run(cfg: Any) -> None:
         ("Generator Parallel", parallel_requested),
         ("Generator Workers", parallel_workers if parallel_requested else "<preset/default>"),
         ("Densify Workers", densify_workers),
+        ("Persist Dense Pixels", persist_dense_plotted_pixels),
         ("nnUNet Workers", nnunet_workers),
         ("Resume", resume_enabled),
         ("Max Records", max_records if max_records is not None else "<all>"),
@@ -340,6 +349,7 @@ def run(cfg: Any) -> None:
             "generator_parallel": parallel_requested,
             "generator_workers": parallel_workers,
             "densify_workers": densify_workers,
+            "persist_dense_plotted_pixels": persist_dense_plotted_pixels,
             "nnunet_workers": nnunet_workers,
             "resume_enabled": resume_enabled,
             "max_records": max_records,
@@ -401,9 +411,6 @@ def run(cfg: Any) -> None:
     def attached_outputs_exist() -> bool:
         return generated_outputs_exist()
 
-    def densified_outputs_exist() -> bool:
-        return _json_outputs_have_key(generated_images_dir, plotted_pixels_key)
-
     def dataset_outputs_exist() -> bool:
         return _nnunet_dataset_outputs_exist(dataset_output_dir, mask=mask)
 
@@ -456,17 +463,32 @@ def run(cfg: Any) -> None:
     )
     preparation_summary["attach_generated_images"] = attach_info
 
-    densify_info = tracker.run_stage(
-        "densify_plotted_pixels",
-        lambda: densify_plotted_pixels(
-            folder=generated_images_dir,
-            resample_factor=resample_factor,
-            num_workers=densify_workers,
-            progress_callback=dataset_progress_logger("densify_plotted_pixels", "densify_plotted_pixels"),
-        ),
-        detail={"folder": generated_images_dir, "resample_factor": resample_factor, "num_workers": densify_workers},
-        resume_validator=densified_outputs_exist if resume_enabled else None,
-    )
+    if persist_dense_plotted_pixels:
+        densify_info = tracker.run_stage(
+            "densify_plotted_pixels",
+            lambda: densify_plotted_pixels(
+                folder=generated_images_dir,
+                resample_factor=resample_factor,
+                num_workers=densify_workers,
+                progress_callback=dataset_progress_logger("densify_plotted_pixels", "densify_plotted_pixels"),
+            ),
+            detail={"folder": generated_images_dir, "resample_factor": resample_factor, "num_workers": densify_workers},
+            resume_validator=(
+                lambda: _json_outputs_have_key(generated_images_dir, plotted_pixels_key)
+            ) if resume_enabled else None,
+        )
+    else:
+        densify_info = {
+            "skipped": True,
+            "reason": "Masks derive dense pixels lazily during dataset creation.",
+            "resample_factor": resample_factor,
+            "persist_dense_plotted_pixels": False,
+        }
+        tracker.skip_stage(
+            "densify_plotted_pixels",
+            detail={"reason": densify_info["reason"]},
+            result=densify_info,
+        )
     preparation_summary["densify_plotted_pixels"] = densify_info
 
     dataset_info = tracker.run_stage(
@@ -483,6 +505,7 @@ def run(cfg: Any) -> None:
             gray_to_rgb=gray_to_rgb,
             rotate_image=rotate_image,
             plotted_pixels_key=plotted_pixels_key,
+            dense_resample_factor=resample_factor,
             no_split=no_split,
             num_workers=nnunet_workers,
             progress_callback=dataset_progress_logger("create_nnunet_dataset", "create_nnunet_dataset"),

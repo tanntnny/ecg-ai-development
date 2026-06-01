@@ -31,10 +31,11 @@ train:
     clean: false
     fingerprint_processes: 48
     preprocess_processes: 48
-    da_processes: 16
+    da_processes: 32
     device: cuda
-    num_gpus: 1
-    pretrained_weights: outputs/ecg-digitiser-train-tiny/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer__nnUNetPlans__2d/fold_0/checkpoint_final.pth
+    num_gpus: 2
+    pretrained_weights: outputs/ecg-digitiser-pretrain-single-label/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer_20epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth
+    require_matching_pretrained_seg_heads: true
 eval:
   enabled: false
   checkpoint: best
@@ -49,7 +50,14 @@ slurm:
   time: 08:00:00
   nodes: 1
   ntasks_per_node: 1
-  gpus_per_node: 1
+  gpus_per_node: 2
   cpus_per_task: 64
   output: logs/%x-%j.out
   error: logs/%x-%j.err
+  stages:
+    train:
+      partition: gpu
+      nodes: 1
+      ntasks_per_node: 1
+      gpus_per_node: 2
+      cpus_per_task: 64

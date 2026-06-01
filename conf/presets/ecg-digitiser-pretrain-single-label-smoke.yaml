@@ -94,8 +94,7 @@ slurm:
   ntasks_per_node: 1
   gpus_per_node: 1
   cpus_per_task: 32
-  mem: 64G
-  constraint: a100
+  constraint: null
   output: logs/%x-%j.out
   error: logs/%x-%j.err
   use_srun: false

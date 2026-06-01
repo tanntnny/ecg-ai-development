@@ -59,30 +59,47 @@ def build_sbatch_command(
     runner = project_root / "scripts/slurm/run.sh"
     if not runner.exists():
         raise SlurmError(f"Reusable Slurm runner not found: {runner}")
+    stage_settings = _stage_settings(cfg, stage)
 
     preset_for_runner = _path_for_runner(project_root, preset_path)
     job_name = overrides.job_name or f"{cfg.id}-{stage}"
     export_values = {
         "ML_STAGE": stage,
         "ML_PRESET": preset_for_runner,
-        "ML_USE_SRUN": "1" if cfg.slurm.use_srun else "0",
+        "ML_USE_SRUN": "1" if bool(stage_settings["use_srun"]) else "0",
     }
 
     cmd = ["sbatch", "--parsable"]
     _append_option(cmd, "job-name", job_name)
-    _append_option(cmd, "account", _resolve_account(cfg, overrides))
-    _append_option(cmd, "partition", _first(overrides.partition, cfg.slurm.partition))
-    _append_option(cmd, "qos", _first(overrides.qos, cfg.slurm.qos))
-    _append_option(cmd, "time", _first(overrides.time, cfg.slurm.time))
-    _append_option(cmd, "nodes", _first(overrides.nodes, cfg.slurm.nodes))
-    _append_option(cmd, "ntasks-per-node", _first(overrides.ntasks_per_node, cfg.slurm.ntasks_per_node))
-    _append_option(cmd, "gpus-per-node", _first(overrides.gpus_per_node, cfg.slurm.gpus_per_node))
-    _append_option(cmd, "cpus-per-task", _first(overrides.cpus_per_task, cfg.slurm.cpus_per_task))
-    _append_option(cmd, "mem", _first(overrides.mem, cfg.slurm.mem))
-    _append_option(cmd, "constraint", _first(overrides.constraint, cfg.slurm.constraint))
+    _append_option(cmd, "account", _resolve_account(cfg, overrides, stage_settings))
+    _append_option(cmd, "partition", stage_settings["partition"] if overrides.partition is None else overrides.partition)
+    _append_option(cmd, "qos", stage_settings["qos"] if overrides.qos is None else overrides.qos)
+    _append_option(cmd, "time", stage_settings["time"] if overrides.time is None else overrides.time)
+    _append_option(cmd, "nodes", stage_settings["nodes"] if overrides.nodes is None else overrides.nodes)
+    _append_option(
+        cmd,
+        "ntasks-per-node",
+        stage_settings["ntasks_per_node"] if overrides.ntasks_per_node is None else overrides.ntasks_per_node,
+    )
+    _append_option(
+        cmd,
+        "gpus-per-node",
+        stage_settings["gpus_per_node"] if overrides.gpus_per_node is None else overrides.gpus_per_node,
+    )
+    _append_option(
+        cmd,
+        "cpus-per-task",
+        stage_settings["cpus_per_task"] if overrides.cpus_per_task is None else overrides.cpus_per_task,
+    )
+    _append_option(cmd, "mem", stage_settings["mem"] if overrides.mem is None else overrides.mem)
+    _append_option(
+        cmd,
+        "constraint",
+        stage_settings["constraint"] if overrides.constraint is None else overrides.constraint,
+    )
     _append_option(cmd, "dependency", overrides.dependency)
-    _append_option(cmd, "output", cfg.slurm.output)
-    _append_option(cmd, "error", cfg.slurm.error)
+    _append_option(cmd, "output", stage_settings["output"])
+    _append_option(cmd, "error", stage_settings["error"])
     cmd.append("--export=ALL," + ",".join(f"{key}={value}" for key, value in export_values.items()))
     cmd.append(str(runner))
     return cmd
@@ -131,13 +148,38 @@ def format_sbatch_command(command: list[str]) -> str:
     return shlex.join(command)
 
 
-def _resolve_account(cfg: PresetConfig, overrides: SlurmOverrides) -> str | None:
+def _resolve_account(cfg: PresetConfig, overrides: SlurmOverrides, stage_settings: dict[str, object]) -> str | None:
     return _first(
         overrides.account,
-        cfg.slurm.account,
+        stage_settings["account"],
         _read_dotenv(Path(cfg.runtime.project_root) / ".env").get("SLURM_ACCOUNT"),
         os.environ.get("SLURM_ACCOUNT"),
     )
+
+
+def _stage_settings(cfg: PresetConfig, stage: str) -> dict[str, object]:
+    settings = {
+        "account": cfg.slurm.account,
+        "partition": cfg.slurm.partition,
+        "qos": cfg.slurm.qos,
+        "time": cfg.slurm.time,
+        "nodes": cfg.slurm.nodes,
+        "ntasks_per_node": cfg.slurm.ntasks_per_node,
+        "gpus_per_node": cfg.slurm.gpus_per_node,
+        "cpus_per_task": cfg.slurm.cpus_per_task,
+        "mem": cfg.slurm.mem,
+        "constraint": cfg.slurm.constraint,
+        "output": cfg.slurm.output,
+        "error": cfg.slurm.error,
+        "use_srun": cfg.slurm.use_srun,
+    }
+    stage_overrides = cfg.slurm.stages.get(stage, {})
+    if not isinstance(stage_overrides, dict):
+        raise SlurmError(f"slurm.stages.{stage} must be a mapping when provided.")
+    for key, value in stage_overrides.items():
+        if key in settings:
+            settings[key] = value
+    return settings
 
 
 def _read_dotenv(path: Path) -> dict[str, str]:
