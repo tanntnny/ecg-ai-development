@@ -1,7 +1,3 @@
-[submodule "external/ECG-Digitiser"]
-	path = external/ECG-Digitiser
-	url = https://github.com/felixkrones/ECG-Digitiser.git
-	branch = main
 [submodule "external/ai-research-template"]
 	path = external/ai-research-template
 	url = https://github.com/tanntnny/ai-research-template.git
