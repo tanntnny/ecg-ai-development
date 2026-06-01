@@ -66,7 +66,7 @@ train:
     model_dir: outputs/ecg-digitiser-pretrain-single-label/model
     configuration: 2d
     fold: all
-    trainer_name: nnUNetTrainer_20epochs
+    trainer_name: nnUNetTrainer_100epochs
     plans_name: nnUNetPlans
     verify_dataset_integrity: true
     plan_and_preprocess: true
@@ -88,7 +88,7 @@ slurm:
   account: null
   partition: gpu
   qos: null
-  time: 08:00:00
+  time: 12:00:00
   nodes: 1
   ntasks_per_node: 1
   gpus_per_node: 2

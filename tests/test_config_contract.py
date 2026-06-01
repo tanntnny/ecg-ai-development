@@ -160,10 +160,11 @@ def test_single_label_finetune_preset_uses_single_label_pretraining_checkpoint()
     assert cfg.engine == "external_ecg_digitiser"
     assert cfg.train.params["num_gpus"] == 2
     assert cfg.train.params["da_processes"] == 32
+    assert cfg.train.params["trainer_name"] == "nnUNetTrainer_100epochs"
     assert cfg.slurm.gpus_per_node == 2
     assert cfg.train.params["pretrained_weights"] == (
         "outputs/ecg-digitiser-pretrain-single-label/model/nnUNet_results/"
-        "Dataset500_Signals/nnUNetTrainer_20epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth"
+        "Dataset500_Signals/nnUNetTrainer_100epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth"
     )
     assert cfg.train.params["require_matching_pretrained_seg_heads"] is True
 
@@ -190,6 +191,8 @@ def test_single_label_pretrain_preset_uses_stage_specific_fast_slurm_profile() -
     assert cfg.train.params["preprocess_processes"] == 48
     assert cfg.train.params["da_processes"] == 32
     assert cfg.train.params["num_gpus"] == 2
+    assert cfg.train.params["trainer_name"] == "nnUNetTrainer_100epochs"
+    assert cfg.slurm.time == 12 * 60 * 60
     assert cfg.slurm.stages["prepare"]["partition"] == "compute"
     assert cfg.slurm.stages["prepare"]["gpus_per_node"] is None
     assert cfg.slurm.stages["train"]["gpus_per_node"] == 2

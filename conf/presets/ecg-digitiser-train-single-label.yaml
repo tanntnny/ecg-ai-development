@@ -24,7 +24,7 @@ train:
     model_dir: outputs/ecg-digitiser-train-single-label/model
     configuration: 2d
     fold: 0
-    trainer_name: nnUNetTrainer_20epochs
+    trainer_name: nnUNetTrainer_100epochs
     plans_name: nnUNetPlans
     verify_dataset_integrity: true
     plan_and_preprocess: true
@@ -34,7 +34,7 @@ train:
     da_processes: 32
     device: cuda
     num_gpus: 2
-    pretrained_weights: outputs/ecg-digitiser-pretrain-single-label/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer_20epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth
+    pretrained_weights: outputs/ecg-digitiser-pretrain-single-label/model/nnUNet_results/Dataset500_Signals/nnUNetTrainer_100epochs__nnUNetPlans__2d/fold_all/checkpoint_final.pth
     require_matching_pretrained_seg_heads: true
 eval:
   enabled: false

@@ -135,6 +135,53 @@ def _pretrained_segmentation_head_label_count(pretrained_weights: Path) -> tuple
     return next(iter(class_counts)), None
 
 
+def _resolve_validation_summary_path_from_checkpoint(checkpoint_path: Path) -> Path:
+    return checkpoint_path.parent / "validation" / "summary.json"
+
+
+def _load_validation_foreground_summary(summary_path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    payload = _load_json_file(summary_path)
+    if payload is None:
+        return None, f"validation summary not found at {summary_path}"
+    foreground = payload.get("foreground_mean")
+    if not isinstance(foreground, dict):
+        return None, f"validation summary at {summary_path} does not contain a foreground_mean block"
+    return foreground, None
+
+
+def _metric_as_float(metrics: dict[str, Any], key: str) -> float | None:
+    value = metrics.get(key)
+    if value is None:
+        return None
+    return float(value)
+
+
+def _foreground_summary_is_all_background(metrics: dict[str, Any]) -> bool:
+    dice = _metric_as_float(metrics, "Dice")
+    n_pred = _metric_as_float(metrics, "n_pred")
+    return dice == 0.0 and n_pred == 0.0
+
+
+def _validation_summary_runtime_fields(summary_path: Path) -> dict[str, Any]:
+    foreground, note = _load_validation_foreground_summary(summary_path)
+    fields: dict[str, Any] = {
+        "validation_summary_path": str(summary_path),
+        "validation_summary_note": note,
+        "validation_foreground_dice": None,
+        "validation_foreground_n_pred": None,
+        "validation_foreground_n_ref": None,
+        "validation_predictions_all_empty": None,
+    }
+    if foreground is None:
+        return fields
+    fields["validation_summary_note"] = None
+    fields["validation_foreground_dice"] = _metric_as_float(foreground, "Dice")
+    fields["validation_foreground_n_pred"] = _metric_as_float(foreground, "n_pred")
+    fields["validation_foreground_n_ref"] = _metric_as_float(foreground, "n_ref")
+    fields["validation_predictions_all_empty"] = _foreground_summary_is_all_background(foreground)
+    return fields
+
+
 def _build_python_entry_command(cli_name: str, module_name: str, function_name: str) -> list[str]:
     cli_path = shutil.which(cli_name)
     if cli_path is not None:
@@ -302,10 +349,11 @@ def _preflight_table(
         {"check": "nnunet_results_dir", "ok": True, "value": str(results_root), "detail": "Will be created if missing."},
     ]
     if pretrained_weights is not None:
+        pretrained_weights_exists = pretrained_weights.is_file()
         rows.append(
             {
                 "check": "pretrained_weights_exists",
-                "ok": pretrained_weights.is_file(),
+                "ok": pretrained_weights_exists,
                 "value": str(pretrained_weights),
                 "detail": (
                     "Expected nnU-Net PTB-XL checkpoint used for initialization."
@@ -314,26 +362,60 @@ def _preflight_table(
                 ),
             }
         )
-        dataset_labels = _dataset_label_count(dataset_root)
-        checkpoint_labels, checkpoint_note = _pretrained_segmentation_head_label_count(pretrained_weights)
-        labels_match = dataset_labels is not None and checkpoint_labels is not None and dataset_labels == checkpoint_labels
-        if checkpoint_note is not None:
-            detail = f"Unable to validate checkpoint segmentation heads: {checkpoint_note}"
-        elif dataset_labels is None:
-            detail = "Unable to validate checkpoint segmentation heads because dataset.json labels could not be parsed."
-        else:
-            detail = f"dataset.json labels={dataset_labels}; checkpoint segmentation head classes={checkpoint_labels}"
-        if not labels_match and checkpoint_note is None and dataset_labels is not None:
-            if require_matching_pretrained_seg_heads:
-                detail += " Required a matching label-space checkpoint for this preset."
+        if pretrained_weights_exists:
+            dataset_labels = _dataset_label_count(dataset_root)
+            checkpoint_labels, checkpoint_note = _pretrained_segmentation_head_label_count(pretrained_weights)
+            labels_match = dataset_labels is not None and checkpoint_labels is not None and dataset_labels == checkpoint_labels
+            if checkpoint_note is not None:
+                detail = f"Unable to validate checkpoint segmentation heads: {checkpoint_note}"
+            elif dataset_labels is None:
+                detail = "Unable to validate checkpoint segmentation heads because dataset.json labels could not be parsed."
             else:
-                detail += " Proceeding because require_matching_pretrained_seg_heads is disabled."
+                detail = f"dataset.json labels={dataset_labels}; checkpoint segmentation head classes={checkpoint_labels}"
+            if not labels_match and checkpoint_note is None and dataset_labels is not None:
+                if require_matching_pretrained_seg_heads:
+                    detail += " Required a matching label-space checkpoint for this preset."
+                else:
+                    detail += " Proceeding because require_matching_pretrained_seg_heads is disabled."
+            rows.append(
+                {
+                    "check": "pretrained_seg_head_classes_match",
+                    "ok": labels_match if require_matching_pretrained_seg_heads else checkpoint_note is None,
+                    "value": str(pretrained_weights),
+                    "detail": detail,
+                }
+            )
+            validation_summary_path = _resolve_validation_summary_path_from_checkpoint(pretrained_weights)
+            foreground_summary, foreground_note = _load_validation_foreground_summary(validation_summary_path)
+            collapsed = foreground_summary is not None and _foreground_summary_is_all_background(foreground_summary)
+            if foreground_summary is None:
+                validation_detail = (
+                    "Unable to validate pretrained checkpoint predictions before fine-tuning. "
+                    f"{foreground_note}"
+                )
+            else:
+                dice = _metric_as_float(foreground_summary, "Dice")
+                n_pred = _metric_as_float(foreground_summary, "n_pred")
+                n_ref = _metric_as_float(foreground_summary, "n_ref")
+                validation_detail = (
+                    f"foreground_mean Dice={dice}; n_pred={n_pred}; n_ref={n_ref}"
+                )
+                if collapsed:
+                    validation_detail += " Collapsed all-background checkpoint; do not use for fine-tuning."
+            rows.append(
+                {
+                    "check": "pretrained_validation_not_collapsed",
+                    "ok": not collapsed,
+                    "value": str(validation_summary_path),
+                    "detail": validation_detail,
+                }
+            )
         rows.append(
             {
-                "check": "pretrained_seg_head_classes_match",
-                "ok": labels_match if require_matching_pretrained_seg_heads else checkpoint_note is None,
+                "check": "pretrained_validation_summary_checked",
+                "ok": pretrained_weights_exists,
                 "value": str(pretrained_weights),
-                "detail": detail,
+                "detail": "Checkpoint must exist before pretrained validation summary can be inspected.",
             }
         )
     return pd.DataFrame(rows)
@@ -527,6 +609,7 @@ def run(cfg: PresetConfig) -> None:
         },
         detail={"command": shell_join(train_command)},
     )
+    validation_summary_path = _resolve_validation_summary_path_from_checkpoint(expected_checkpoint)
 
     summary = {
         "dataset_root": str(dataset_root),
@@ -542,6 +625,7 @@ def run(cfg: PresetConfig) -> None:
         "expected_checkpoint_exists": expected_checkpoint.is_file(),
         "train_completed": bool(train_result.get("completed")),
     }
+    summary.update(_validation_summary_runtime_fields(validation_summary_path))
     tracker.run_stage("write_summary", lambda: write_json(runtime_output_dir / "run_summary.json", summary))
     tracker.complete_run(summary=summary)
     print_kv(
@@ -550,3 +634,9 @@ def run(cfg: PresetConfig) -> None:
         style="green",
         target_console=console,
     )
+    if summary.get("validation_predictions_all_empty") is True:
+        raise RuntimeError(
+            "nnU-Net validation collapsed to all-background predictions.\n"
+            f"Checkpoint: {expected_checkpoint}\n"
+            f"Validation summary: {validation_summary_path}"
+        )
