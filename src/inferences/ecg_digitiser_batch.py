@@ -1408,6 +1408,32 @@ def save_run_artifacts(
             )
 
 
+def remove_run_artifacts(
+    *,
+    work_dir: Path,
+    artifact_names: list[str],
+) -> None:
+    for artifact_name in artifact_names:
+        artifact_path = work_dir / artifact_name
+        if artifact_path.is_file():
+            artifact_path.unlink()
+
+
+def save_initial_run_artifacts(
+    *,
+    work_dir: Path,
+    selected_inputs_df: pd.DataFrame,
+    staging_manifest_df: pd.DataFrame,
+    preflight_df: pd.DataFrame,
+    summary: dict[str, Any],
+) -> None:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    selected_inputs_df.to_csv(work_dir / "selected_inputs.csv", index=False)
+    staging_manifest_df.to_csv(work_dir / "staging_manifest.csv", index=False)
+    preflight_df.to_csv(work_dir / "preflight.csv", index=False)
+    write_json(work_dir / "run_summary.json", summary)
+
+
 def resolve_segmentation_device_slots(
     *,
     device_text: str,
@@ -1872,6 +1898,17 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         ):
             if path.exists():
                 shutil.rmtree(path)
+        remove_run_artifacts(
+            work_dir=work_dir,
+            artifact_names=[
+                "selected_inputs.csv",
+                "staging_manifest.csv",
+                "preflight.csv",
+                "output_inventory.csv",
+                "profiling.json",
+                "run_summary.json",
+            ],
+        )
     if digitization_timing_enabled and not resume_existing and digitization_timing_log_path.exists():
         digitization_timing_log_path.unlink()
 
@@ -1909,6 +1946,49 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
     )
 
     staged_df = staging_manifest_df[staging_manifest_df["status"] == "staged"].copy().reset_index(drop=True)
+    initial_summary = {
+        "preset_path": str(preset_path),
+        "repo_dir": str(repo_dir) if repo_dir is not None else None,
+        "helper_module_path": str(helper_module_path),
+        "input_image_dir": str(input_image_dir),
+        "model_dir": str(model_dir),
+        "work_dir": str(work_dir),
+        "staged_input_dir": str(staged_input_dir),
+        "segmentation_workspace_dir": str(segmentation_workspace_dir),
+        "raw_mask_dir": str(raw_mask_dir),
+        "overlay_dir": str(overlay_dir),
+        "digitized_dir": str(digitized_dir),
+        "hybrid_metadata_dir": str(hybrid_metadata_dir) if hybrid_bundle is not None else None,
+        "trace_debug_root_dir": str(trace_debug_root_dir) if trace_debug_cfg["enabled"] else None,
+        "selected_images": int(len(selected_inputs_df)),
+        "staged_images": int(len(staged_df)),
+        "digitized_images": 0,
+        "output_files": 0,
+        "dataset_name": dataset_name,
+        "trainer_name": trainer_name,
+        "configuration": configuration,
+        "plans_name": plans_name,
+        "checkpoint_name": checkpoint_name,
+        "hybrid_refiner_checkpoint": str(hybrid_refiner_checkpoint) if hybrid_refiner_checkpoint is not None else None,
+        "profiling_path": str((work_dir / "profiling.json").resolve()),
+        "profiling": {
+            "selected_images": int(len(selected_inputs_df)),
+            "staged_images": int(len(staged_df)),
+            "segmentation_chunk_count": 0,
+            "successful_digitized_images": 0,
+            "failed_digitized_images": 0,
+            "combined_profiled_duration_sec": 0.0,
+            "images_per_sec": None,
+        },
+        "run_status": "staged_inputs_ready",
+    }
+    save_initial_run_artifacts(
+        work_dir=work_dir,
+        selected_inputs_df=selected_inputs_df,
+        staging_manifest_df=staging_manifest_df,
+        preflight_df=preflight_df,
+        summary=initial_summary,
+    )
     trace_debug_record_ids = resolve_trace_debug_record_ids(staged_df, trace_debug_cfg)
     chunks = chunk_case_records(staged_df, images_per_chunk)
     segmentation_workspace_dir.mkdir(parents=True, exist_ok=True)
@@ -2395,6 +2475,7 @@ def run(cfg: dict[str, Any], preset_path: Path, console: Console | None = None) 
         "hybrid_refiner_checkpoint": str(hybrid_refiner_checkpoint) if hybrid_refiner_checkpoint is not None else None,
         "profiling_path": str((work_dir / "profiling.json").resolve()),
         "profiling": profiling_payload["totals"],
+        "run_status": "completed",
     }
 
     tracker.run_stage(

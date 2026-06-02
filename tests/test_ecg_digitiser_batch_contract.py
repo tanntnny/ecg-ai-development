@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -874,3 +875,47 @@ def test_save_run_artifacts_reports_write_progress(tmp_path: Path) -> None:
         "completed_artifacts": 6,
         "total_artifacts": 6,
     }
+
+
+def test_remove_run_artifacts_deletes_only_requested_files(tmp_path: Path) -> None:
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    removable = work_dir / "run_summary.json"
+    preserved = work_dir / "keep.txt"
+    removable.write_text("{}", encoding="utf-8")
+    preserved.write_text("keep", encoding="utf-8")
+
+    batch_module.remove_run_artifacts(
+        work_dir=work_dir,
+        artifact_names=["run_summary.json", "missing.json"],
+    )
+
+    assert not removable.exists()
+    assert preserved.read_text(encoding="utf-8") == "keep"
+
+
+def test_save_initial_run_artifacts_writes_fresh_staging_metadata(tmp_path: Path) -> None:
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    stale_inventory_path = work_dir / "output_inventory.csv"
+    stale_profiling_path = work_dir / "profiling.json"
+    stale_inventory_path.write_text("artifact_group\nstale\n", encoding="utf-8")
+    stale_profiling_path.write_text('{"status":"stale"}', encoding="utf-8")
+
+    batch_module.save_initial_run_artifacts(
+        work_dir=work_dir,
+        selected_inputs_df=pd.DataFrame([{"image_name": "case-a.png"}]),
+        staging_manifest_df=pd.DataFrame([{"record_id": "case-a", "status": "staged"}]),
+        preflight_df=pd.DataFrame([{"check": "input_image_dir_exists", "ok": True}]),
+        summary={"run_status": "staged_inputs_ready", "selected_images": 1},
+    )
+
+    assert (work_dir / "selected_inputs.csv").is_file()
+    assert (work_dir / "staging_manifest.csv").is_file()
+    assert (work_dir / "preflight.csv").is_file()
+    assert json.loads((work_dir / "run_summary.json").read_text(encoding="utf-8")) == {
+        "run_status": "staged_inputs_ready",
+        "selected_images": 1,
+    }
+    assert stale_inventory_path.read_text(encoding="utf-8") == "artifact_group\nstale\n"
+    assert stale_profiling_path.read_text(encoding="utf-8") == '{"status":"stale"}'
