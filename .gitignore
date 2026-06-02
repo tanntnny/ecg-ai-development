@@ -165,6 +165,8 @@ configs/local/default.yaml
 /data/extracted-ecg-v1/
 /data/extracted-ecg-v2/
 /outputs/
+/notebooks/
 /external/ECG-Digitiser/models/
+/external/ECG-Digitiser/ecg-image-generator/HandwrittenText/pretrained/
 /external/ECG-Digitiser/nnUNet_preprocessed/
 /external/ECG-Digitiser/nnUNet_results/
