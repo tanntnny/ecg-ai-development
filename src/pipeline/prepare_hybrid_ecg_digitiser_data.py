@@ -33,7 +33,7 @@ from src.pipeline.extract_ecg_v2_transform import (
     load_transform_config,
     recompute_transformed_case,
 )
-from src.pipeline.prepare_ecg_digitiser_finetune_v2 import build_split_assignments, rasterize_multilabel_mask
+from src.pipeline.prepare_ecg_digitiser_finetune_v2 import build_split_assignments, rasterize_mask
 
 
 WORKFLOW_NAME = "prepare_hybrid_ecg_digitiser_data"
@@ -243,7 +243,7 @@ def _build_extracted_artifact(
     transformed = recompute_transformed_case(image_path, points_path, config=transform_config)
     transformed_image = np.asarray(transformed["final_prethreshold_img"], dtype=np.uint8)
     transformed_points = transformed["final_prethreshold_points"]
-    mask = rasterize_multilabel_mask(
+    mask = rasterize_mask(
         {lead: np.asarray(transformed_points.get(lead, np.zeros((0, 2), dtype=np.float32))) for lead in LEAD_ORDER},
         shape=transformed_image.shape,
     )
