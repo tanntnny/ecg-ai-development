@@ -1,6 +1,6 @@
 # Docs
 
-Start with:
+Start with the paper-to-code map in the top-level `README.md`, then:
 
 - `ecg-digitiser-workflows.md` for the current ECG preset mapping.
 - `experiments.md` for the full preset inventory under `conf/presets/`.

@@ -22,4 +22,4 @@ Use `pytest`; repo config lives in `pyproject.toml`. Add tests under `tests/` wi
 Recent history includes generic `Auto update` commits; prefer specific, imperative messages instead, for example `Add stage-specific Slurm overrides`. PRs should describe the user-visible workflow change, list affected presets or stages, and note verification (`pytest`, dry-run Slurm command, or cluster job IDs). Include log paths or screenshots only when they clarify failures or UI-like output.
 
 ## Security & Configuration Tips
-Do not commit secrets, cluster tokens, or large generated artifacts. Treat `data/`, `logs/`, and `outputs/` as runtime state. Initialize submodules with `git submodule update --init --recursive` before workflows that depend on `external/ECG-Digitiser`. For Slurm presets, omit `slurm.mem` unless a workflow has a proven hard memory requirement; let the scheduler choose memory by default.
+Do not commit secrets, cluster tokens, or large generated artifacts. Treat `data/`, `logs/`, and `outputs/` as runtime state. For Slurm presets, omit `slurm.mem` unless a workflow has a proven hard memory requirement; let the scheduler choose memory by default.

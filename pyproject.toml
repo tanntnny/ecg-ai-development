@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ecg-ai-research"
 version = "0.1.0"
-description = "A flat, typed ECG AI research repository based on ai-research-template."
+description = "Digitise 12-lead ECG images into signals and predict risk from them."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
