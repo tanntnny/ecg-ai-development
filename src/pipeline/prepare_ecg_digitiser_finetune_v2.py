@@ -19,7 +19,8 @@ from sklearn.model_selection import train_test_split
 
 from src.pipeline.ecg_digitiser_dataset import LEAD_LABEL_MAPPING, validate_nnunet_dataset_channels
 from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
-from src.pipeline.extract_ecg import LEAD_ORDER, _find_points_csv
+from src.pipeline.extract_ecg import _find_points_csv
+from src.pipeline.leads import LEAD_ORDER
 from src.pipeline.extract_ecg_v2_transform import (
     load_transform_config,
     recompute_transformed_case,

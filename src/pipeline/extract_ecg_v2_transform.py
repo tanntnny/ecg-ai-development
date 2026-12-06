@@ -8,9 +8,8 @@ import numpy as np
 import pandas as pd
 
 from src.pipeline.config import PipelineConfigError, load_preset, merge_stage_config
-from src.pipeline.extract_ecg import (
-    DEFAULT_LEAD_ROWS,
-    LEAD_ORDER,
+from src.pipeline.leads import DEFAULT_LEAD_ROWS, LEAD_ORDER
+from src.pipeline.lead_geometry import (
     _apply_affine,
     _crop_horizontal_bounds,
     _crop_points,

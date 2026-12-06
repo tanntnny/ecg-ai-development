@@ -25,7 +25,8 @@ from src.hybrid_ecg_digitiser import (
 )
 from src.inferences.ecg_digitiser_batch import load_digitize_helper_module, pil_rgb_to_tensor
 from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
-from src.pipeline.extract_ecg import LEAD_ORDER, _find_points_csv
+from src.pipeline.extract_ecg import _find_points_csv
+from src.pipeline.leads import LEAD_ORDER
 from src.pipeline.extract_ecg_v2_transform import (
     load_transform_config,
     recompute_transformed_case,

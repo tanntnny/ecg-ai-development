@@ -6,7 +6,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from src.pipeline.extract_ecg import _crop_horizontal_bounds, _rotate_bound_with_matrix
+from src.pipeline.lead_geometry import _crop_horizontal_bounds, _rotate_bound_with_matrix
 from src.utils.image import (
     align_image_by_longest_lines,
     crop_ecg_by_dense_region,
