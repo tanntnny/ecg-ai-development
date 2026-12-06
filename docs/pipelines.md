@@ -19,6 +19,9 @@ Legacy direct pipeline names still registered there:
 | `prepare_ecg_digitiser_data` | `src/pipeline/prepare_ecg_digitiser_data.py` | Build the synthetic ECG-Digitiser nnUNet-style segmentation dataset. |
 | `prepare_ecg_digitiser_finetune_v2` | `src/pipeline/prepare_ecg_digitiser_finetune_v2.py` | Build extracted-v2 fine-tuning and supervised risk artifacts from image and point assets. |
 | `extract_ecg` | `src/pipeline/extract_ecg.py` | Extract lead waveforms from ECG images and annotation points. |
+| (helpers) | `src/pipeline/viterbi_trace.py` | Hint-guided Viterbi path search used by `extract_ecg` and `segmentation_trace`. |
+| (helpers) | `src/pipeline/lead_geometry.py` | Rotate/crop/align pages and map lead points. |
+| (helpers) | `src/pipeline/qrs_detection.py` | QRS anchors from annotated points. |
 | `build_ecg_data_csv` | `src/pipeline/build_ecg_data_csv.py` | Build or normalize waveform metadata manifests. |
 | `preprocess_ecg` | `src/pipeline/preprocess_ecg.py` | Convert extracted data into normalized waveform tensors. |
 
