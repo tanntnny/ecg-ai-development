@@ -9,7 +9,7 @@ from pipeline.prepare_ecg_digitiser_finetune_v2 import (
     _lookup_target_metadata,
     _normalize_sex_label,
     build_split_assignments,
-    rasterize_multilabel_mask,
+    rasterize_mask,
 )
 from pipeline.ecg_digitiser_dataset import LEAD_LABEL_MAPPING
 
@@ -58,17 +58,17 @@ def test_normalize_sex_label_accepts_common_encodings() -> None:
     assert _normalize_sex_label(0) == "male"
 
 
-def test_rasterize_multilabel_mask_respects_configured_line_thickness() -> None:
+def test_rasterize_mask_respects_configured_line_thickness() -> None:
     lead_name = next(iter(LEAD_LABEL_MAPPING))
     points = np.asarray([[2.0, 4.0], [17.0, 4.0]], dtype=np.float32)
 
-    thin_mask = rasterize_multilabel_mask(
+    thin_mask = rasterize_mask(
         {lead_name: points},
         shape=(24, 24),
         line_thickness=1,
         point_radius=0,
     )
-    thick_mask = rasterize_multilabel_mask(
+    thick_mask = rasterize_mask(
         {lead_name: points},
         shape=(24, 24),
         line_thickness=3,

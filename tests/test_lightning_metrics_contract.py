@@ -176,7 +176,10 @@ def test_build_train_callbacks_uses_monitor_for_checkpoint_and_early_stopping() 
         early_stopping_factory=lambda **kwargs: early_stopping_calls.append(kwargs) or ("early_stopping", kwargs),
     )
 
-    assert len(callbacks) == 2
+    # progress-bar callback, then checkpoint, then early stopping
+    assert len(callbacks) == 3
+    assert callbacks[1] == ("checkpoint", checkpoint_calls[0])
+    assert callbacks[2] == ("early_stopping", early_stopping_calls[0])
     assert checkpoint_calls == [
         {
             "dirpath": Path(cfg.runtime.output_dir) / "checkpoints",
@@ -187,4 +190,11 @@ def test_build_train_callbacks_uses_monitor_for_checkpoint_and_early_stopping() 
             "save_last": True,
         }
     ]
-    assert early_stopping_calls == []
+    assert early_stopping_calls == [
+        {
+            "monitor": "val/score",
+            "mode": "max",
+            "patience": int(cfg.train.trainer.early_stopping_patience),
+            "min_delta": float(cfg.train.trainer.early_stopping_min_delta),
+        }
+    ]
