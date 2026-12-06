@@ -9,13 +9,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 import torch
 
-from src.pipeline.extract_ecg import (
-    LEAD_COLORS,
-    LEAD_ORDER,
+from src.pipeline.lead_geometry import _filter_neighbor_x_outliers
+from src.pipeline.leads import LEAD_COLORS, LEAD_ORDER
+from src.pipeline.viterbi_trace import (
     _build_emission_from_fg,
     _build_hint_bonus_matrix,
     _build_hint_track,
-    _filter_neighbor_x_outliers,
 )
 
 

@@ -6,7 +6,7 @@ from typing import Iterable, Mapping
 import numpy as np
 import wfdb
 
-from src.pipeline.extract_ecg import LEAD_ORDER
+from src.pipeline.leads import LEAD_ORDER
 
 
 EXPECTED_LEADS = tuple(LEAD_ORDER)
