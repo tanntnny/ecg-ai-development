@@ -23,7 +23,8 @@ from src.hybrid_ecg_digitiser import (
     load_wfdb_as_lead_matrix,
     signals_to_dense_matrix,
 )
-from src.inferences.ecg_digitiser_batch import load_digitize_helper_module, pil_rgb_to_tensor
+from src.inferences.ecg_digitiser_batch import load_digitize_helper_module
+from src.inferences.mask_to_signal import pil_rgb_to_tensor
 from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
 from src.pipeline.extract_ecg import _find_points_csv
 from src.pipeline.leads import LEAD_ORDER
