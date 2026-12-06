@@ -432,7 +432,7 @@ def crop_ecg_by_dense_region(
     # 1) Edge map (grid + ECG waveform = lots of edges)
     try:
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    except Exception as e:
+    except Exception:
         gray = img  # assume already grayscale
     gray = cv2.GaussianBlur(gray, (3, 3), 0)
     

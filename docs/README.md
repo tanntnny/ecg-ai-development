@@ -2,7 +2,6 @@
 
 Start with:
 
-- `template-contract.md` for the required repo conventions.
 - `ecg-digitiser-workflows.md` for the current ECG preset mapping.
 - `experiments.md` for the full preset inventory under `conf/presets/`.
 - `data.md` for the available `data.name` implementations and datamodule modes.

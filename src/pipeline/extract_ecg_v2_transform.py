@@ -227,22 +227,6 @@ def resolve_points_for_image(
     )
 
 
-def translate_points_for_image(
-    image_path: Path,
-    points_csv: Path,
-    *,
-    points_reference_width: float,
-    points_reference_height: float,
-) -> dict[str, np.ndarray]:
-    points, _ = resolve_points_for_image(
-        image_path,
-        points_csv,
-        points_reference_width=points_reference_width,
-        points_reference_height=points_reference_height,
-    )
-    return points
-
-
 def recompute_transformed_case(
     image_path: Path,
     points_csv: Path,

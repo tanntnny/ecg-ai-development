@@ -3,7 +3,6 @@ from __future__ import annotations
 import csv
 import json
 import math
-import random
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -13,7 +12,6 @@ import rootutils
 import torch
 from torchvision.transforms.functional import rotate
 from torchvision.transforms import InterpolationMode
-import wfdb
 from rich.console import Console
 from rich.table import Table
 
@@ -26,7 +24,6 @@ from src.hybrid_ecg_digitiser import (
     signals_to_dense_matrix,
 )
 from src.inferences.ecg_digitiser_batch import load_digitize_helper_module, pil_rgb_to_tensor
-from src.pipeline.config import to_namespace
 from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
 from src.pipeline.extract_ecg import LEAD_ORDER, _find_points_csv
 from src.pipeline.extract_ecg_v2_transform import (
@@ -416,5 +413,3 @@ def run(cfg: Any) -> None:
     tracker.complete_run(summary=summary)
 
 
-def build_runtime_namespace(cfg: dict[str, Any]) -> Any:
-    return to_namespace({"pipeline": cfg})

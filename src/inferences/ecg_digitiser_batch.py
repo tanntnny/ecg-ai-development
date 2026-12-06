@@ -975,15 +975,6 @@ def pack_signal_values(
     return signals, sig_names
 
 
-def build_signals_from_prediction(
-    rotated_image: torch.Tensor,
-    mask_tensor: torch.Tensor,
-    helper_module: ModuleType,
-) -> tuple[np.ndarray, list[str]]:
-    signals_predicted = build_signal_values_from_prediction(rotated_image, mask_tensor, helper_module)
-    return pack_signal_values(signals_predicted, helper_module=helper_module)
-
-
 def merge_signal_values(
     primary: dict[str, np.ndarray | None],
     fallback: dict[str, np.ndarray | None],
