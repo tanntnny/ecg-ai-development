@@ -8,7 +8,6 @@ import pandas as pd
 
 LEAD_ORDER = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
 LEAD_SET = set(LEAD_ORDER)
-SEX_MAP = {"M": 0, "F": 1, "MALE": 0, "FEMALE": 1}
 
 
 def ensure_required_columns(df: pd.DataFrame, required: set[str], source_name: str) -> None:
@@ -24,13 +23,6 @@ def first_present(rows: pd.DataFrame, column: str) -> Any | None:
         if pd.notna(value) and str(value).strip() != "":
             return value
     return None
-
-
-def normalize_target_name(target: str) -> str:
-    text = str(target).strip().lower()
-    if text == "cv":
-        return "cv_risk"
-    return text
 
 
 def resolve_path(base_dir: Path, value: str | Path) -> Path:

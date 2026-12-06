@@ -17,7 +17,6 @@ from rich.console import Console
 from rich.table import Table
 from sklearn.model_selection import train_test_split
 
-from src.pipeline.config import to_namespace
 from src.pipeline.ecg_digitiser_dataset import LEAD_LABEL_MAPPING, validate_nnunet_dataset_channels
 from src.pipeline.ecg_digitiser_support import StageProgressTracker, normalize_path, write_json
 from src.pipeline.extract_ecg import LEAD_ORDER, _find_points_csv
@@ -866,5 +865,3 @@ def run(cfg: Any) -> None:
     tracker.complete_run(summary=prep_summary)
 
 
-def build_runtime_namespace(cfg: dict[str, Any]) -> Any:
-    return to_namespace({"pipeline": cfg})

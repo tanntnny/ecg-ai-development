@@ -51,18 +51,6 @@ Supported workflow names:
 Typical presets:
 - `ecg-extracted-alpha-v1.yaml`
 
-## `ecg_old`
-
-Source: `src/data/ecg_old.py`
-
-Purpose:
-- Legacy ECG waveform data entrypoint kept for older local signal layouts.
-- Reuses the extracted-v2 waveform datamodule and preprocessing implementation.
-
-Constraints:
-- only supports `prepare.name: preprocess_ecg`
-- expects local assets under `data/ecg-old/`
-
 ## Common Conventions
 
 - `download_data(cfg)` owns external acquisition when supported.

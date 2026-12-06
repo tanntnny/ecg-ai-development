@@ -9,7 +9,6 @@ from models import resolve_model_module
 
 def test_hyphenated_component_names_resolve_to_flat_modules() -> None:
     assert resolve_data_module("ecg-digitiser").__name__ == "data.ecg_digitiser"
-    assert resolve_data_module("ecg-old").__name__ == "data.ecg_old"
     assert resolve_data_module("extracted-ecg-v2").__name__ == "data.extracted_ecg_v2"
     assert resolve_model_module("ecg-digitiser").__name__ == "models.ecg_digitiser"
     assert resolve_model_module("ecg-digitiser-risk").__name__ == "models.ecg_digitiser_risk"

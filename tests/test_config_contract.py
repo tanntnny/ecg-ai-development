@@ -204,11 +204,11 @@ def test_task_field_is_rejected(tmp_path: Path) -> None:
         """
 id: bad
 engine: lightning
-task: ecg_old
+task: ecg_digitiser
 data:
-  name: ecg_old
+  name: ecg_digitiser
 model:
-  name: mnist_cnn
+  name: ecg_digitiser
 download:
   enabled: true
 prepare:

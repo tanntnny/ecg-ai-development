@@ -151,8 +151,6 @@ class StageProgressTracker:
                 return stage
         raise KeyError(f"Unknown stage: {name}")
 
-    def stage_state(self, name: str) -> dict[str, Any]:
-        return dict(self._stage(name))
 
     def _write(self) -> None:
         self.state["updated_at"] = utc_now_iso()
